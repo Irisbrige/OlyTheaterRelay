@@ -19,6 +19,7 @@ import (
 	"olytheaterrelay/internal/auth"
 	"olytheaterrelay/internal/canonical"
 	"olytheaterrelay/internal/imagecache"
+	"olytheaterrelay/internal/imdb"
 	"olytheaterrelay/internal/ratelimit"
 	"olytheaterrelay/internal/relay"
 	"olytheaterrelay/internal/upstream"
@@ -34,6 +35,7 @@ const (
 	CodeBadRequest          = "ERR_BAD_REQUEST"
 	CodeNotFound            = "ERR_NOT_FOUND"
 	CodeUpstreamUnavailable = "ERR_UPSTREAM_UNAVAILABLE"
+	CodeIMDBUnavailable     = "ERR_IMDB_UNAVAILABLE"
 )
 
 var (
@@ -55,6 +57,7 @@ type Config struct {
 	Relay        *relay.Service
 	ImageCache   *imagecache.Cache
 	Upstream     *upstream.Client
+	IMDB         *imdb.Manager
 	Logger       *slog.Logger
 	WebFS        fs.FS
 }
@@ -149,10 +152,22 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		body := map[string]any{
 			"status": "ok",
 			"ts":     s.now().Unix(),
-		})
+		}
+		ready := false
+		titles, updatedAt := 0, int64(0)
+		if s.cfg.IMDB != nil {
+			ready = s.cfg.IMDB.Ready()
+			titles, updatedAt = s.cfg.IMDB.Stats()
+		}
+		body["imdb"] = map[string]any{
+			"ready":     ready,
+			"titles":    titles,
+			"updatedAt": updatedAt,
+		}
+		_ = json.NewEncoder(w).Encode(body)
 		return
 
 	case path == "/":
@@ -184,15 +199,17 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 
 	isImage := strings.HasPrefix(path, "/v1/img/")
 	isTMDB := strings.HasPrefix(path, "/v1/tmdb/")
-	if !isImage && !isTMDB {
+	isIMDB := strings.HasPrefix(path, "/v1/imdb/")
+	if !isImage && !isTMDB && !isIMDB {
 		s.writeError(w, http.StatusForbidden, CodePathNotAllowed, "Path is not in the whitelist", 0)
 		return
 	}
 
 	var (
-		route   canonical.Route
-		imgSize string
-		imgFile string
+		route     canonical.Route
+		imdbRoute canonical.IMDBRoute
+		imgSize   string
+		imgFile   string
 	)
 	if isImage {
 		size, file, ok := parseImagePath(path)
@@ -201,9 +218,16 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		imgSize, imgFile = size, file
-	} else {
+	} else if isTMDB {
 		var ok bool
 		route, ok = canonical.ResolveTMDB(path)
+		if !ok {
+			s.writeError(w, http.StatusForbidden, CodePathNotAllowed, "Path is not in the whitelist", 0)
+			return
+		}
+	} else {
+		var ok bool
+		imdbRoute, ok = canonical.ResolveIMDB(path)
 		if !ok {
 			s.writeError(w, http.StatusForbidden, CodePathNotAllowed, "Path is not in the whitelist", 0)
 			return
@@ -223,6 +247,10 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 
 	if isImage {
 		s.serveImage(w, r, imgSize, imgFile)
+		return
+	}
+	if isIMDB {
+		s.serveIMDB(w, r, imdbRoute)
 		return
 	}
 	s.serveTMDB(w, r, route)
@@ -254,6 +282,77 @@ func (s *Server) serveTMDB(w http.ResponseWriter, r *http.Request, route canonic
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(res.Entry.Body)
+}
+
+type imdbRatingResponse struct {
+	ID            string  `json:"id,omitempty"`
+	AverageRating float64 `json:"averageRating"`
+	NumVotes      int64   `json:"numVotes"`
+}
+
+type imdbBatchResponse struct {
+	Ratings map[string]imdbRatingResponse `json:"ratings"`
+}
+
+func (s *Server) serveIMDB(w http.ResponseWriter, r *http.Request, route canonical.IMDBRoute) {
+	if s.cfg.IMDB == nil || !s.cfg.IMDB.Ready() {
+		s.writeError(w, http.StatusServiceUnavailable, CodeIMDBUnavailable, "IMDb ratings dataset is unavailable", 60)
+		return
+	}
+	if !route.Batch {
+		rating, ok := s.cfg.IMDB.Lookup(route.Tconst)
+		if !ok {
+			w.Header().Set("X-Oly-Cache", relay.CacheHitMem)
+			s.writeError(w, http.StatusNotFound, CodeNotFound, "IMDb rating not found", 0)
+			return
+		}
+		body, err := json.Marshal(imdbRatingResponse{
+			ID:            route.Tconst,
+			AverageRating: rating.Average,
+			NumVotes:      rating.Votes,
+		})
+		if err != nil {
+			s.writeError(w, http.StatusInternalServerError, "ERR_INTERNAL", "Failed to encode response", 0)
+			return
+		}
+		s.writeIMDBJSON(w, body)
+		return
+	}
+
+	pairs, err := canonical.ParseRawQuery(r.URL.RawQuery)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, CodeBadRequest, "Invalid query encoding", 0)
+		return
+	}
+	rawIDs := ""
+	for _, p := range pairs {
+		if p.Key == "ids" {
+			rawIDs = p.Value
+		}
+	}
+	ids, err := canonical.ParseBatchIDs(rawIDs)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, CodeBadRequest, err.Error(), 0)
+		return
+	}
+	found := s.cfg.IMDB.LookupMany(ids)
+	ratings := make(map[string]imdbRatingResponse, len(found))
+	for id, rt := range found {
+		ratings[id] = imdbRatingResponse{AverageRating: rt.Average, NumVotes: rt.Votes}
+	}
+	body, err := json.Marshal(imdbBatchResponse{Ratings: ratings})
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "ERR_INTERNAL", "Failed to encode response", 0)
+		return
+	}
+	s.writeIMDBJSON(w, body)
+}
+
+func (s *Server) writeIMDBJSON(w http.ResponseWriter, body []byte) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Oly-Cache", relay.CacheHitMem)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
 }
 
 func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, size, file string) {

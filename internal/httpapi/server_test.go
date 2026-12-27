@@ -1,10 +1,16 @@
 package httpapi
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -15,6 +21,7 @@ import (
 	"olytheaterrelay/internal/cache"
 	"olytheaterrelay/internal/canonical"
 	"olytheaterrelay/internal/imagecache"
+	"olytheaterrelay/internal/imdb"
 	"olytheaterrelay/internal/ratelimit"
 	"olytheaterrelay/internal/relay"
 	"olytheaterrelay/internal/upstream"
@@ -35,6 +42,7 @@ type envOptions struct {
 	imgLimit        int
 	maxURL          int
 	upstreamTimeout time.Duration
+	imdb            *imdb.Manager
 }
 
 type testEnv struct {
@@ -93,6 +101,7 @@ func newEnv(t *testing.T, upstreamHandler http.HandlerFunc, opt envOptions) *tes
 		Relay:        relaySvc,
 		ImageCache:   imgCache,
 		Upstream:     up,
+		IMDB:         opt.imdb,
 	})
 	return &testEnv{
 		handler:  srv.Handler(),
@@ -480,5 +489,176 @@ func TestImageProxyCacheAndConditional(t *testing.T) {
 	w = env.get("/v1/img/w342/zzzzzzzzzz1234.jpg")
 	if w.Code != 404 || decodeError(t, w).Error.Code != CodeNotFound {
 		t.Fatalf("image 404: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func newIMDBManager(t *testing.T) *imdb.Manager {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "title.ratings.tsv.gz")
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write([]byte("tconst\taverageRating\tnumVotes\ntt0111161\t9.3\t2900000\ntt0068646\t9.2\t2000000\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := imdb.New(imdb.Config{LocalFile: p, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if !m.LoadLocal() {
+		t.Fatal("failed to load imdb dataset")
+	}
+	return m
+}
+
+func imdbIDs(n int) string {
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("tt%07d", i+1)
+	}
+	return strings.Join(ids, ",")
+}
+
+func TestIMDBRatingsSingleAndBatch(t *testing.T) {
+	env := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("upstream must not be called")
+	}, envOptions{imdb: newIMDBManager(t)})
+
+	w := env.get("/v1/imdb/ratings/tt0111161")
+	if w.Code != 200 || w.Header().Get("X-Oly-Cache") != relay.CacheHitMem {
+		t.Fatalf("single hit: %d cache=%s body=%s", w.Code, w.Header().Get("X-Oly-Cache"), w.Body.String())
+	}
+	var single struct {
+		ID            string  `json:"id"`
+		AverageRating float64 `json:"averageRating"`
+		NumVotes      int64   `json:"numVotes"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &single); err != nil {
+		t.Fatal(err)
+	}
+	if single.ID != "tt0111161" || single.AverageRating != 9.3 || single.NumVotes != 2900000 {
+		t.Fatalf("single body = %+v", single)
+	}
+
+	w = env.get("/v1/imdb/ratings/tt9999999")
+	if w.Code != 404 || decodeError(t, w).Error.Code != CodeNotFound || w.Header().Get("X-Oly-Cache") != relay.CacheHitMem {
+		t.Fatalf("single miss: %d cache=%s body=%s", w.Code, w.Header().Get("X-Oly-Cache"), w.Body.String())
+	}
+
+	w = env.get("/v1/imdb/ratings?ids=tt0111161,tt0068646,tt9999999")
+	if w.Code != 200 || w.Header().Get("X-Oly-Cache") != relay.CacheHitMem {
+		t.Fatalf("batch: %d cache=%s body=%s", w.Code, w.Header().Get("X-Oly-Cache"), w.Body.String())
+	}
+	var batch struct {
+		Ratings map[string]struct {
+			AverageRating float64 `json:"averageRating"`
+			NumVotes      int64   `json:"numVotes"`
+		} `json:"ratings"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &batch); err != nil {
+		t.Fatal(err)
+	}
+	if len(batch.Ratings) != 2 {
+		t.Fatalf("batch ratings = %+v", batch.Ratings)
+	}
+	if got := batch.Ratings["tt0068646"]; got.AverageRating != 9.2 || got.NumVotes != 2000000 {
+		t.Fatalf("batch tt0068646 = %+v", got)
+	}
+	if _, ok := batch.Ratings["tt9999999"]; ok {
+		t.Fatal("missing id must be omitted from batch response")
+	}
+
+	w = env.get("/v1/imdb/ratings?ids=tt9999999")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"ratings":{}`) {
+		t.Fatalf("all-missing batch: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestIMDBRatingsValidationAuthAndUnavailable(t *testing.T) {
+	env := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("upstream must not be called")
+	}, envOptions{imdb: newIMDBManager(t)})
+
+	w := env.get("/v1/imdb/ratings/abc")
+	if w.Code != 403 || decodeError(t, w).Error.Code != CodePathNotAllowed {
+		t.Fatalf("bad tconst should 403: %d %s", w.Code, w.Body.String())
+	}
+	w = env.get("/v1/imdb/unknown")
+	if w.Code != 403 || decodeError(t, w).Error.Code != CodePathNotAllowed {
+		t.Fatalf("unknown imdb path should 403: %d %s", w.Code, w.Body.String())
+	}
+	for _, target := range []string{
+		"/v1/imdb/ratings",
+		"/v1/imdb/ratings?ids=",
+		"/v1/imdb/ratings?ids=tt0111161,bad",
+		"/v1/imdb/ratings?ids=" + imdbIDs(101),
+	} {
+		w = env.get(target)
+		if w.Code != 400 || decodeError(t, w).Error.Code != CodeBadRequest {
+			t.Fatalf("%q should 400: %d %s", target, w.Code, w.Body.String())
+		}
+	}
+	w = env.get("/v1/imdb/ratings?ids=" + imdbIDs(100))
+	if w.Code != 200 {
+		t.Fatalf("100 ids should pass: %d %s", w.Code, w.Body.String())
+	}
+
+	r := httptest.NewRequest(http.MethodGet, "/v1/imdb/ratings/tt0111161", nil)
+	w = env.do(r)
+	if w.Code != 401 || decodeError(t, w).Error.Code != auth.CodeInvalidSignature {
+		t.Fatalf("unsigned should 401: %d %s", w.Code, w.Body.String())
+	}
+
+	nonce := nextNonce()
+	r = httptest.NewRequest(http.MethodGet, "/v1/imdb/ratings/tt0111161", nil)
+	env.sign(r, *env.now, nonce)
+	if w = env.do(r); w.Code != 200 {
+		t.Fatalf("first signed request failed: %d %s", w.Code, w.Body.String())
+	}
+	r = httptest.NewRequest(http.MethodGet, "/v1/imdb/ratings/tt0111161", nil)
+	env.sign(r, *env.now, nonce)
+	if w = env.do(r); w.Code != 401 || decodeError(t, w).Error.Code != auth.CodeNonceReplayed {
+		t.Fatalf("replay should 401: %d %s", w.Code, w.Body.String())
+	}
+
+	unavailable := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("upstream must not be called")
+	}, envOptions{})
+	w = unavailable.get("/v1/imdb/ratings/tt0111161")
+	if w.Code != 503 || decodeError(t, w).Error.Code != CodeIMDBUnavailable || w.Header().Get("Retry-After") != "60" {
+		t.Fatalf("unavailable: %d retry=%q body=%s", w.Code, w.Header().Get("Retry-After"), w.Body.String())
+	}
+	w = unavailable.get("/v1/imdb/ratings?ids=tt0111161")
+	if w.Code != 503 || decodeError(t, w).Error.Code != CodeIMDBUnavailable {
+		t.Fatalf("batch unavailable: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestHealthIMDBStatus(t *testing.T) {
+	env := newEnv(t, func(w http.ResponseWriter, r *http.Request) {}, envOptions{imdb: newIMDBManager(t)})
+	w := env.get("/health")
+	var h struct {
+		IMDB struct {
+			Ready     bool  `json:"ready"`
+			Titles    int   `json:"titles"`
+			UpdatedAt int64 `json:"updatedAt"`
+		} `json:"imdb"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &h); err != nil {
+		t.Fatal(err)
+	}
+	if !h.IMDB.Ready || h.IMDB.Titles != 2 || h.IMDB.UpdatedAt == 0 {
+		t.Fatalf("health imdb = %+v", h.IMDB)
+	}
+
+	off := newEnv(t, func(w http.ResponseWriter, r *http.Request) {}, envOptions{})
+	w = off.get("/health")
+	if err := json.Unmarshal(w.Body.Bytes(), &h); err != nil {
+		t.Fatal(err)
+	}
+	if h.IMDB.Ready || h.IMDB.Titles != 0 || h.IMDB.UpdatedAt != 0 {
+		t.Fatalf("disabled health imdb = %+v", h.IMDB)
 	}
 }
