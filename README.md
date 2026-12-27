@@ -8,7 +8,7 @@
 - 限流：IP 与 `X-Oly-Client-Id` 双维度
 - 服务门户：`GET /` 内嵌接入文档页（实时 `/health` 状态、签名协议、路由与错误码），无需任何前端构建步骤
 
-协议细节见 [`docs/TECHNICAL_DESIGN.md`](docs/TECHNICAL_DESIGN.md) 与 [`docs/CLIENT_INTEGRATION.md`](docs/CLIENT_INTEGRATION.md)。
+协议细节见 [`docs/TECHNICAL_DESIGN.md`](docs/TECHNICAL_DESIGN.md) 与 [`docs/CLIENT_INTEGRATION.md`](docs/CLIENT_INTEGRATION.md)；完整接口参考见 [`docs/API.md`](docs/API.md)。
 
 ## 快速开始
 
