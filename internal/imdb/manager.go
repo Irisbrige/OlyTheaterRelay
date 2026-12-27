@@ -92,6 +92,10 @@ func (m *Manager) LoadLocal() bool {
 		m.log.Error("load imdb ratings failed", "path", path, "error", err)
 		return false
 	}
+	if ds.Len() == 0 {
+		m.log.Error("load imdb ratings failed", "path", path, "error", "dataset contains no ratings")
+		return false
+	}
 	m.mu.Lock()
 	m.localMtime = info.ModTime()
 	m.mu.Unlock()
@@ -245,7 +249,11 @@ func (m *Manager) diskFresh() bool {
 
 // Ready reports whether a dataset is loaded.
 func (m *Manager) Ready() bool {
-	return m != nil && m.ds.Load() != nil
+	if m == nil {
+		return false
+	}
+	ds := m.ds.Load()
+	return ds != nil && ds.Len() > 0
 }
 
 // Stats returns the number of titles and the unix time the dataset was loaded.

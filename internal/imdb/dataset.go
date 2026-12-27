@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"compress/gzip"
 	"io"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -115,7 +116,7 @@ func Parse(r io.Reader) (*Dataset, ParseStats, error) {
 			continue
 		}
 		avg, err := strconv.ParseFloat(parts[1], 64)
-		if err != nil {
+		if err != nil || math.IsNaN(avg) || math.IsInf(avg, 0) || avg < 0 {
 			stats.Skipped++
 			continue
 		}

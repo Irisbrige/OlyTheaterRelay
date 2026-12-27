@@ -15,7 +15,8 @@ const sampleTSV = "tconst\taverageRating\tnumVotes\n" +
 	"tt0000001\tbad\t100\n" +
 	"tt0000002\t8.0\tx\n" +
 	"tt0000003\t8.0\t-5\n" +
-	"tt0000004\t8.0\n"
+	"tt0000004\t8.0\n" +
+	"tt0000005\tNaN\t10\n"
 
 func gzipBytes(t *testing.T, data []byte) []byte {
 	t.Helper()
@@ -42,8 +43,8 @@ func TestParsePlainAndGzip(t *testing.T) {
 		if ds.Len() != 3 {
 			t.Fatalf("%s: len = %d, want 3", name, ds.Len())
 		}
-		if stats.Total != 8 || stats.Skipped != 5 {
-			t.Fatalf("%s: stats = %+v, want total=8 skipped=5", name, stats)
+		if stats.Total != 9 || stats.Skipped != 6 {
+			t.Fatalf("%s: stats = %+v, want total=9 skipped=6", name, stats)
 		}
 		r, ok := ds.Lookup("tt0111161")
 		if !ok || r.Average != 9.3 || r.Votes != 2900000 {
@@ -70,6 +71,28 @@ func TestParseSortsOutOfOrder(t *testing.T) {
 	}
 	if _, ok := ds.Lookup("tt0133093"); !ok {
 		t.Fatal("out-of-order entry not found")
+	}
+}
+
+func TestParseRejectsNonFiniteAndNegativeAverages(t *testing.T) {
+	const input = "tconst\taverageRating\tnumVotes\n" +
+		"tt0000001\tNaN\t10\n" +
+		"tt0000002\tInf\t10\n" +
+		"tt0000003\t-Inf\t10\n" +
+		"tt0000004\t-5\t10\n" +
+		"tt0000005\t7.5\t10\n"
+	ds, stats, err := Parse(bytes.NewReader([]byte(input)))
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if ds.Len() != 1 {
+		t.Fatalf("len = %d, want 1", ds.Len())
+	}
+	if stats.Total != 5 || stats.Skipped != 4 {
+		t.Fatalf("stats = %+v, want total=5 skipped=4", stats)
+	}
+	if _, ok := ds.Lookup("tt0000005"); !ok {
+		t.Fatal("valid entry missing")
 	}
 }
 

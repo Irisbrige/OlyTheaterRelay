@@ -270,6 +270,60 @@ func TestManagerRejectsEmptyDownload(t *testing.T) {
 	}
 }
 
+func TestManagerLoadLocalRejectsEmptyDataset(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "zero-byte", body: ""},
+		{name: "html", body: "<html>maintenance</html>\n"},
+		{name: "header-only", body: "tconst\taverageRating\tnumVotes\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "ratings.tsv")
+			if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			local := New(Config{LocalFile: path})
+			if local.LoadLocal() {
+				t.Fatal("LoadLocal should reject empty local file")
+			}
+			if local.Ready() {
+				t.Fatal("manager should not be ready after empty local file")
+			}
+			titles, updatedAt := local.Stats()
+			if titles != 0 || updatedAt != 0 {
+				t.Fatalf("stats after empty local file = %d, %d", titles, updatedAt)
+			}
+
+			download := New(Config{DiskPath: path})
+			if download.LoadLocal() {
+				t.Fatal("LoadLocal should reject empty disk file")
+			}
+			if download.Ready() {
+				t.Fatal("manager should not be ready after empty disk file")
+			}
+		})
+	}
+}
+
+func TestManagerLoadLocalFromDiskPath(t *testing.T) {
+	diskPath := filepath.Join(t.TempDir(), "imdb", "title.ratings.tsv.gz")
+	writeGzipFile(t, diskPath, []byte(sampleTSV))
+	m := New(Config{DiskPath: diskPath})
+	if !m.LoadLocal() {
+		t.Fatal("LoadLocal should load DiskPath in download mode")
+	}
+	if !m.Ready() {
+		t.Fatal("manager should be ready after LoadLocal from DiskPath")
+	}
+	if r, ok := m.Lookup("tt0111161"); !ok || r.Average != 9.3 || r.Votes != 2900000 {
+		t.Fatalf("lookup after DiskPath load = %+v ok=%v", r, ok)
+	}
+}
+
 func TestManagerLocalFileRejectsEmptyReload(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ratings.tsv.gz")
 	writeGzipFile(t, path, []byte(sampleTSV))

@@ -34,7 +34,7 @@ make clean      # 删除 bin/
 ```text
 cmd/relay/            入口：加载 env 文件与配置、组装依赖、优雅关闭
 internal/config/      环境变量解析（Config + FromLookup），env 文件加载
-internal/canonical/   路由白名单 ResolveTMDB、Query 规范化、语言归一、缓存键、TTL 策略 PolicyFor
+internal/canonical/   路由白名单 ResolveTMDB / ResolveIMDB / ParseBatchIDs、Query 规范化、语言归一、缓存键、TTL 策略 PolicyFor
 internal/auth/        HMAC 验签、时间窗、主/备双密钥、NonceGuard 防重放
 internal/ratelimit/   进程内固定窗口限流（IP + X-Oly-Client-Id 双维度）
 internal/cache/       JSON 缓存：内存 LRU + 磁盘持久化（保留过期条目供 Stale-If-Error）
