@@ -45,7 +45,7 @@
         </div>
 
         <dl class="hero-stats">
-          <div><dt>14</dt><dd>白名单 TMDB 路由</dd></div>
+          <div><dt>16</dt><dd>白名单 API 路由</dd></div>
           <div><dt>±60s</dt><dd>时间窗 + 一次性 Nonce</dd></div>
           <div><dt>HMAC</dt><dd>SHA-256 常量时间验签</dd></div>
           <div><dt>2 级</dt><dd>内存 + 磁盘缓存</dd></div>
@@ -90,7 +90,7 @@
       <div class="section-head">
         <p class="section-kicker">02 — Signing</p>
         <h2>请求签名协议</h2>
-        <p class="section-lede">所有 <code>/v1/tmdb/*</code> 与 <code>/v1/img/*</code> 请求必须携带以下 5 个请求头。</p>
+        <p class="section-lede">所有 <code>/v1/tmdb/*</code>、<code>/v1/img/*</code> 与 <code>/v1/imdb/*</code> 请求必须携带以下 5 个请求头。</p>
       </div>
 
       <div class="table-wrap">
@@ -243,7 +243,7 @@ append_to_response=credits%2Cimages%2Cvideos&amp;language=zh-CN
       <div class="table-wrap">
         <table class="data-table">
           <thead>
-            <tr><th>Relay 路由</th><th>上游 TMDB 路径</th><th>用途</th></tr>
+            <tr><th>Relay 路由</th><th>上游来源 / TMDB 路径</th><th>用途</th></tr>
           </thead>
           <tbody>
             <tr><td><code>GET /v1/tmdb/configuration</code></td><td><code>/3/configuration</code></td><td>图片基础配置与支持语言</td></tr>
@@ -260,6 +260,8 @@ append_to_response=credits%2Cimages%2Cvideos&amp;language=zh-CN
             <tr><td><code>GET /v1/tmdb/person/{id}/combined_credits</code></td><td><code>/3/person/{id}/combined_credits</code></td><td>人物全部电影与剧集作品集</td></tr>
             <tr><td><code>GET /v1/tmdb/search/{multi|movie|tv|person|collection}</code></td><td><code>/3/search/{type}</code></td><td>全局搜索</td></tr>
             <tr><td><code>GET /v1/tmdb/find/{external_id}</code></td><td><code>/3/find/{external_id}</code></td><td>IMDb ID 反查 TMDB ID</td></tr>
+            <tr><td><code>GET /v1/imdb/ratings/{tconst}</code></td><td>IMDb 数据集（内存索引）</td><td>单个 IMDb ID 评分与票数</td></tr>
+            <tr><td><code>GET /v1/imdb/ratings?ids=tt...,tt...</code></td><td>IMDb 数据集（内存索引）</td><td>批量查询，最多 100 个唯一 ID</td></tr>
             <tr><td><code>GET /v1/img/{size}/{file}</code></td><td><code>image.tmdb.org/t/p/{size}/{file}</code></td><td>海报与剧照加速（仅白名单尺寸）</td></tr>
             <tr><td><code>GET /health</code></td><td>—</td><td>健康检查与时钟基准（无需签名）</td></tr>
           </tbody>
@@ -323,6 +325,7 @@ append_to_response=credits%2Cimages%2Cvideos&amp;language=zh-CN
             <tr><td><span class="status-code">404</span></td><td><code>ERR_NOT_FOUND</code></td><td>上游 TMDB 无此资源</td><td>展示空状态，勿反复重试（服务端负缓存 5 分钟）</td></tr>
             <tr><td><span class="status-code">429</span></td><td><code>ERR_RATE_LIMITED</code></td><td>触发客户端/IP 限流或上游 TMDB 429</td><td>尊重 <code>Retry-After</code> 响应头，执行指数退避重试</td></tr>
             <tr><td><span class="status-code is-danger">502 / 504</span></td><td><code>ERR_UPSTREAM_UNAVAILABLE</code></td><td>上游 TMDB 不可达且无过期缓存可降级</td><td>展示本地磁盘缓存并提示用户稍后重试</td></tr>
+            <tr><td><span class="status-code is-danger">503</span></td><td><code>ERR_IMDB_UNAVAILABLE</code></td><td>IMDb 评分数据集尚未就绪或功能关闭</td><td>按 <code>Retry-After</code> 指数退避重试；其余接口不受影响</td></tr>
           </tbody>
         </table>
       </div>
@@ -336,6 +339,7 @@ append_to_response=credits%2Cimages%2Cvideos&amp;language=zh-CN
         <p class="footer-note">Self-hosted TMDB relay for OlyTheater.</p>
       </div>
       <p class="attribution">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+      <p class="attribution">IMDb ratings data courtesy of IMDb (https://www.imdb.com/interfaces/), non-commercial use only.</p>
     </div>
   </footer>
 

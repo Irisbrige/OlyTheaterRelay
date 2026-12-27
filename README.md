@@ -114,6 +114,7 @@ location / {
 仅开放只读 `GET`，完整列表见门户页 `/`。
 
 - JSON：`/v1/tmdb/configuration`、`/v1/tmdb/genre/{movie|tv}/list`、`/v1/tmdb/trending/{all|movie|tv}/{day|week}`、`/v1/tmdb/movie/{popular|top_rated|now_playing|upcoming}`、`/v1/tmdb/tv/{popular|top_rated|on_the_air|airing_today}`、`/v1/tmdb/discover/{movie|tv}`、`/v1/tmdb/movie/{id}`、`/v1/tmdb/tv/{id}`、`/v1/tmdb/tv/{id}/season/{n}`、`/v1/tmdb/collection/{id}`、`/v1/tmdb/person/{id}`、`/v1/tmdb/person/{id}/combined_credits`、`/v1/tmdb/search/{multi|movie|tv|person|collection}`、`/v1/tmdb/find/{external_id}`
+- IMDb 评分：`/v1/imdb/ratings/{tconst}`（单条）、`/v1/imdb/ratings?ids=tt...,tt...`（批量，最多 100 个唯一 ID）
 - 图片：`/v1/img/{w185|w342|w500|w780|w1280}/{file}`
 - 健康检查：`/health`（无需签名）
 - 门户页：`/`
@@ -140,6 +141,7 @@ internal/ratelimit/   固定窗口限流
 internal/cache/       JSON 内存 LRU + 磁盘持久化
 internal/imagecache/  图片磁盘缓存与 LRU 淘汰
 internal/upstream/    TMDB API / 图片客户端
+internal/imdb/        IMDb 评分数据集下载、解析、内存索引与刷新
 internal/relay/       缓存编排、SWR、singleflight、降级
 internal/httpapi/     HTTP 管线、错误 JSON、诊断头
 web/                  内嵌门户页（index.html / style.css / app.js）
@@ -150,4 +152,5 @@ docs/                 架构与客户端协议文档
 ## 合规声明
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
-# OlyTheaterRelay
+
+IMDb ratings data courtesy of IMDb (https://www.imdb.com/interfaces/), non-commercial use only.

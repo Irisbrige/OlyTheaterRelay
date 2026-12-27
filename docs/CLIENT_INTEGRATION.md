@@ -20,7 +20,7 @@
 
 ### 2.1 必备 HTTP 请求头
 
-所有 `/v1/tmdb/*` 与 `/v1/img/*` 请求必须携带以下 5 个头：
+所有 `/v1/tmdb/*`、`/v1/img/*` 与 `/v1/imdb/*` 请求必须携带以下 5 个头：
 
 | Header | 格式与约束 | 示例 |
 | --- | --- | --- |
@@ -137,6 +137,7 @@ nonisolated enum RelayRequestSigner {
 | `403` | `ERR_PATH_NOT_ALLOWED` | 请求了未在白名单内的路径或图片尺寸（如 `original`） | 客户端代码逻辑缺陷，记录告警日志 |
 | `429` | `ERR_RATE_LIMITED` | 触发客户端/IP 限流或上游 TMDB 429 | 尊重 `Retry-After` 响应头，执行指数退避重试 |
 | `502` / `504` | `ERR_UPSTREAM_UNAVAILABLE` | 上游 TMDB 不可达且无过期缓存可降级 | 展示本地磁盘缓存并提示用户稍后重试 |
+| `503` | `ERR_IMDB_UNAVAILABLE` | IMDb 评分数据集尚未就绪或功能关闭 | 按 `Retry-After` 指数退避重试；其余接口不受影响 |
 
 ---
 
@@ -159,3 +160,30 @@ nonisolated enum RelayRequestSigner {
 无论通过官方 Relay 还是直连模式，`OlyTheater` 均须在“设置 → 关于”页面展示 TMDB 官方 Logo 与合规声明：
 
 > *This product uses the TMDB API but is not endorsed or certified by TMDB.*
+
+---
+
+## 6. IMDb 评分查询
+
+所有 `/v1/imdb/*` 请求使用与 `/v1/tmdb/*` 相同的签名协议（时间窗 + HMAC-SHA256 + 一次性 Nonce）与限流，无需额外配置。
+
+| 路由 | 说明 |
+| --- | --- |
+| `GET /v1/imdb/ratings/{tconst}` | 查询单个 IMDb ID（`^tt\d{5,12}$`）的平均分与票数 |
+| `GET /v1/imdb/ratings?ids=tt0111161,tt0068646` | 批量查询，逗号分隔，最多 100 个唯一 ID |
+
+单条响应（未找到返回 `404 ERR_NOT_FOUND`）：
+
+```json
+{"id":"tt0111161","averageRating":9.3,"numVotes":2900000}
+```
+
+批量响应（缺失 ID 省略；全部缺失时 `ratings` 为空对象）：
+
+```json
+{"ratings":{"tt0111161":{"averageRating":9.3,"numVotes":2900000}}}
+```
+
+- 批量参数 `ids` 为空、包含非法 ID 或超过 100 个唯一 ID 时返回 `400 ERR_BAD_REQUEST`。
+- 数据集尚未就绪或功能关闭时返回 `503 ERR_IMDB_UNAVAILABLE`，请按 `Retry-After` 退避。
+- 数据来源：IMDb 官方数据集（`https://www.imdb.com/interfaces/`），仅限非商业使用。
