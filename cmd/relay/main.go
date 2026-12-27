@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"olytheaterrelay/internal/config"
 	"olytheaterrelay/internal/httpapi"
 	"olytheaterrelay/internal/imagecache"
+	"olytheaterrelay/internal/imdb"
 	"olytheaterrelay/internal/ratelimit"
 	"olytheaterrelay/internal/relay"
 	"olytheaterrelay/internal/upstream"
@@ -79,6 +81,18 @@ func run() error {
 		UpstreamTimeout: upstreamTimeout,
 	})
 
+	var imdbMgr *imdb.Manager
+	if cfg.IMDBRatingsEnabled {
+		imdbMgr = imdb.New(imdb.Config{
+			URL:             cfg.IMDBRatingsURL,
+			LocalFile:       cfg.IMDBRatingsFile,
+			DiskPath:        filepath.Join(cfg.DataDir, "imdb", "title.ratings.tsv.gz"),
+			RefreshInterval: time.Duration(cfg.IMDBRatingsRefreshHours) * time.Hour,
+			Logger:          logger,
+		})
+		imdbMgr.LoadLocal()
+	}
+
 	keys := []auth.Key{{ID: cfg.SigningKeyIDCurrent, Secret: []byte(cfg.SigningSecretCurrent)}}
 	if cfg.SigningSecretPrevious != "" {
 		keys = append(keys, auth.Key{ID: cfg.SigningKeyIDPrevious, Secret: []byte(cfg.SigningSecretPrevious)})
@@ -100,6 +114,7 @@ func run() error {
 		Relay:        relaySvc,
 		ImageCache:   imgCache,
 		Upstream:     up,
+		IMDB:         imdbMgr,
 		Logger:       logger,
 	})
 
@@ -115,6 +130,15 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	var imdbWG sync.WaitGroup
+	if imdbMgr != nil {
+		imdbWG.Add(1)
+		go func() {
+			defer imdbWG.Done()
+			imdbMgr.Run(ctx)
+		}()
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
 		logger.Info("server starting",
@@ -122,6 +146,7 @@ func run() error {
 			"environment", cfg.Environment,
 			"data_dir", cfg.DataDir,
 			"disk_cache_enabled", cfg.KVCacheEnabled,
+			"imdb_ratings_enabled", cfg.IMDBRatingsEnabled,
 			"key_id_current", cfg.SigningKeyIDCurrent,
 			"key_id_previous", cfg.SigningKeyIDPrevious,
 		)
@@ -145,6 +170,17 @@ func run() error {
 	defer cancel()
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("shutdown: %w", err)
+	}
+	stop()
+	waitDone := make(chan struct{})
+	go func() {
+		imdbWG.Wait()
+		close(waitDone)
+	}()
+	select {
+	case <-waitDone:
+	case <-time.After(5 * time.Second):
+		logger.Warn("imdb manager shutdown timed out")
 	}
 	logger.Info("server stopped")
 	return nil
