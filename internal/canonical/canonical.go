@@ -1,4 +1,4 @@
-// Package canonical implements the OlyTheaterRelay route whitelist and the
+// Package canonical implements the KinelumRelay route whitelist and the
 // canonicalization rules for query parameters and cache keys.
 package canonical
 
@@ -518,7 +518,7 @@ func Canonicalize(r Route, requestPath string, rawQuery string) (CanonicalReques
 		return CanonicalRequest{}, err
 	}
 	q, page := CanonicalizeQuery(r, pairs)
-	key := "https://cache.olytheater.internal" + requestPath
+	key := "https://cache.kinelum.internal" + requestPath
 	if q != "" {
 		key += "?" + q
 	}

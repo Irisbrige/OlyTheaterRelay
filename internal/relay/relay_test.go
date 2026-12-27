@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"olytheaterrelay/internal/cache"
-	"olytheaterrelay/internal/canonical"
-	"olytheaterrelay/internal/upstream"
+	"kinelumrelay/internal/cache"
+	"kinelumrelay/internal/canonical"
+	"kinelumrelay/internal/upstream"
 )
 
 func testCanonical(t *testing.T, rawQuery string) canonical.CanonicalRequest {

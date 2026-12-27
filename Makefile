@@ -1,4 +1,4 @@
-BINARY := bin/olytheater-relay
+BINARY := bin/kinelum-relay
 GO ?= go
 GOFLAGS ?= -trimpath -ldflags="-s -w"
 

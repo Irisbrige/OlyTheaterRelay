@@ -2,7 +2,7 @@
 
 日期：2026-12-27
 状态：已确认
-范围：OlyTheaterRelay 新增基于 IMDb 官方数据集的评分查询能力
+范围：KinelumRelay 新增基于 IMDb 官方数据集的评分查询能力
 
 ## 1. 目标
 
@@ -113,8 +113,8 @@
 响应头：
 
 - `Content-Type: application/json; charset=utf-8`
-- `X-Oly-Cache: HIT-MEM`（本地内存索引命中，含单条 404）；数据集不可用或参数错误时为 `BYPASS`。
-- 保留全局 `X-Oly-Server-Time`、`X-Oly-Request-Id`。
+- `X-Kinelum-Cache: HIT-MEM`（本地内存索引命中，含单条 404）；数据集不可用或参数错误时为 `BYPASS`。
+- 保留全局 `X-Kinelum-Server-Time`、`X-Kinelum-Request-Id`。
 
 ### 5.3 错误码
 
@@ -155,7 +155,7 @@
   - 本地文件模式与 mtime 未变化不重载；
   - 并发查询与刷新（`go test -race`）。
 - `internal/canonical`：`ResolveIMDB` 合法/非法路径、`ParseBatchIDs` 去重/上限/非法 ID/空参数。
-- `internal/httpapi`：`httptest` 端到端覆盖单条命中与 404、批量部分命中与全部缺失、参数错误 400、未签名 401、Nonce 重放 401、数据集不可用 503、`X-Oly-Cache` 头、`/health` 的 `imdb` 字段。
+- `internal/httpapi`：`httptest` 端到端覆盖单条命中与 404、批量部分命中与全部缺失、参数错误 400、未签名 401、Nonce 重放 401、数据集不可用 503、`X-Kinelum-Cache` 头、`/health` 的 `imdb` 字段。
 - `internal/config`：新增配置项默认值、自定义值与非法值报错。
 
 ## 8. 文档与合规

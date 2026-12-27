@@ -13,15 +13,15 @@ import (
 	"sync"
 	"time"
 
-	"olytheaterrelay/internal/canonical"
+	"kinelumrelay/internal/canonical"
 )
 
 const (
-	HeaderKeyID     = "X-Oly-Key-Id"
-	HeaderTimestamp = "X-Oly-Timestamp"
-	HeaderNonce     = "X-Oly-Nonce"
-	HeaderClientID  = "X-Oly-Client-Id"
-	HeaderSignature = "X-Oly-Signature"
+	HeaderKeyID     = "X-Kinelum-Key-Id"
+	HeaderTimestamp = "X-Kinelum-Timestamp"
+	HeaderNonce     = "X-Kinelum-Nonce"
+	HeaderClientID  = "X-Kinelum-Client-Id"
+	HeaderSignature = "X-Kinelum-Signature"
 )
 
 // Error codes returned to clients.

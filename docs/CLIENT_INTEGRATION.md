@@ -1,17 +1,17 @@
-# OlyTheaterRelay 客户端接入与签名协议规范
+# KinelumRelay 客户端接入与签名协议规范
 
-本文档定义 `OlyTheater`（Swift 6 / Apple 平台）调用 `OlyTheaterRelay` 的完整网络协议、签名算法、错误恢复机制与配置模式。
+本文档定义 `Kinelum`（Swift 6 / Apple 平台）调用 `KinelumRelay` 的完整网络协议、签名算法、错误恢复机制与配置模式。
 
 ---
 
 ## 1. 客户端三档模式设计
 
-`OlyTheater` 的 `TMDBConfiguration` 必须支持以下三种模式，确保开箱即用的同时不把用户锁死在官方中转上：
+`Kinelum` 的 `TMDBConfiguration` 必须支持以下三种模式，确保开箱即用的同时不把用户锁死在官方中转上：
 
 | 模式 | 默认状态 | 说明 |
 | --- | --- | --- |
 | **官方中转（`officialRelay`）** | **默认开启** | 指向 `https://<custom-domain>`，使用本文档定义的防重放签名协议，无需用户申请 TMDB Key，国内直连可用 |
-| **自定义中转（`customRelay`）** | 可选 | 用户自建部署 `OlyTheaterRelay` 实例，填入自定义域名与自定义 `Signing Secret` |
+| **自定义中转（`customRelay`）** | 可选 | 用户自建部署 `KinelumRelay` 实例，填入自定义域名与自定义 `Signing Secret` |
 | **直连模式（`directWithUserToken`）** | 可选 | 直连 `https://api.themoviedb.org/3` 与 `https://image.tmdb.org/t/p`，使用用户自带的 TMDB Read Access Token（App 内加密存储） |
 
 ---
@@ -24,11 +24,11 @@
 
 | Header | 格式与约束 | 示例 |
 | --- | --- | --- |
-| `X-Oly-Key-Id` | 密钥版本号 | `v1` |
-| `X-Oly-Timestamp` | 当前校准后 Unix 时间戳（整数秒） | `1798115000` |
-| `X-Oly-Nonce` | 每次请求全新生成的随机 UUID（小写，无重复） | `7f4c9a12-3b6e-4d8a-9c21-8a1f2e3b4c5d` |
-| `X-Oly-Client-Id` | App 首次安装生成的持久 UUID（存 Keychain） | `2c1a9f00-1122-4333-8444-5566778899aa` |
-| `X-Oly-Signature` | Base64URL（无 `=` 填充）编码的 HMAC-SHA256 摘要 | `K9x2mP...` |
+| `X-Kinelum-Key-Id` | 密钥版本号 | `v1` |
+| `X-Kinelum-Timestamp` | 当前校准后 Unix 时间戳（整数秒） | `1798115000` |
+| `X-Kinelum-Nonce` | 每次请求全新生成的随机 UUID（小写，无重复） | `7f4c9a12-3b6e-4d8a-9c21-8a1f2e3b4c5d` |
+| `X-Kinelum-Client-Id` | App 首次安装生成的持久 UUID（存 Keychain） | `2c1a9f00-1122-4333-8444-5566778899aa` |
+| `X-Kinelum-Signature` | Base64URL（无 `=` 填充）编码的 HMAC-SHA256 摘要 | `K9x2mP...` |
 
 ### 2.2 规范签名串构造规则
 
@@ -88,11 +88,11 @@ nonisolated enum RelayRequestSigner {
       .replacingOccurrences(of: "/", with: "_")
       .replacingOccurrences(of: "=", with: "")
 
-    request.setValue(keyID, forHTTPHeaderField: "X-Oly-Key-Id")
-    request.setValue(timestamp, forHTTPHeaderField: "X-Oly-Timestamp")
-    request.setValue(nonce, forHTTPHeaderField: "X-Oly-Nonce")
-    request.setValue(clientID, forHTTPHeaderField: "X-Oly-Client-Id")
-    request.setValue(signature, forHTTPHeaderField: "X-Oly-Signature")
+    request.setValue(keyID, forHTTPHeaderField: "X-Kinelum-Key-Id")
+    request.setValue(timestamp, forHTTPHeaderField: "X-Kinelum-Timestamp")
+    request.setValue(nonce, forHTTPHeaderField: "X-Kinelum-Nonce")
+    request.setValue(clientID, forHTTPHeaderField: "X-Kinelum-Client-Id")
+    request.setValue(signature, forHTTPHeaderField: "X-Kinelum-Signature")
   }
 
   private static func canonicalSortedQuery(from items: [URLQueryItem]) -> String {
@@ -131,7 +131,7 @@ nonisolated enum RelayRequestSigner {
 
 | HTTP 状态码 | 错误码 | 含义 | 客户端标准处理策略 |
 | --- | --- | --- | --- |
-| `401` | `ERR_TIMESTAMP_EXPIRED` | 客户端系统时间与服务端偏差超过 ±60 秒 | 读取 `error.serverTime`（或 `X-Oly-Server-Time`）计算 `clockOffsetSeconds = serverTime - localNow`，**自动用新 Nonce 重新签名并静默重试 1 次** |
+| `401` | `ERR_TIMESTAMP_EXPIRED` | 客户端系统时间与服务端偏差超过 ±60 秒 | 读取 `error.serverTime`（或 `X-Kinelum-Server-Time`）计算 `clockOffsetSeconds = serverTime - localNow`，**自动用新 Nonce 重新签名并静默重试 1 次** |
 | `401` | `ERR_NONCE_REPLAYED` | 同一 Nonce 被重复使用 | 绝不复用旧 `URLRequest`；重试时必须生成全新 Nonce 并重新签名 |
 | `401` | `ERR_INVALID_SIGNATURE` | 签名不匹配或密钥版本已废弃 | 检查是否为旧版 App 密钥下线，提示用户更新版本或核对自定义中转密钥 |
 | `403` | `ERR_PATH_NOT_ALLOWED` | 请求了未在白名单内的路径或图片尺寸（如 `original`） | 客户端代码逻辑缺陷，记录告警日志 |
@@ -143,7 +143,7 @@ nonisolated enum RelayRequestSigner {
 
 ## 4. 海报与剧照尺寸选择规范（配合高命中率）
 
-为保证客户端体验流畅且充分利用 Relay 边缘缓存，`OlyTheater` 必须严格收敛图片尺寸，**禁止随意拼接非白名单尺寸**：
+为保证客户端体验流畅且充分利用 Relay 边缘缓存，`Kinelum` 必须严格收敛图片尺寸，**禁止随意拼接非白名单尺寸**：
 
 | UI 场景 | 请求尺寸 | 典型单图体积 |
 | --- | --- | --- |
@@ -157,7 +157,7 @@ nonisolated enum RelayRequestSigner {
 
 ## 5. TMDB 合规署名提醒
 
-无论通过官方 Relay 还是直连模式，`OlyTheater` 均须在“设置 → 关于”页面展示 TMDB 官方 Logo 与合规声明：
+无论通过官方 Relay 还是直连模式，`Kinelum` 均须在“设置 → 关于”页面展示 TMDB 官方 Logo 与合规声明：
 
 > *This product uses the TMDB API but is not endorsed or certified by TMDB.*
 

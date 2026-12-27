@@ -1,4 +1,4 @@
-// Package config loads OlyTheaterRelay configuration from environment variables
+// Package config loads KinelumRelay configuration from environment variables
 // and optional dotenv-style files.
 package config
 

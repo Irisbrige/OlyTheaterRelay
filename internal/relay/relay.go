@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"olytheaterrelay/internal/cache"
-	"olytheaterrelay/internal/canonical"
-	"olytheaterrelay/internal/upstream"
+	"kinelumrelay/internal/cache"
+	"kinelumrelay/internal/canonical"
+	"kinelumrelay/internal/upstream"
 )
 
 // Error codes surfaced to clients.
@@ -20,7 +20,7 @@ const (
 	CodeNotFound            = "ERR_NOT_FOUND"
 )
 
-// Cache status values for the X-Oly-Cache response header.
+// Cache status values for the X-Kinelum-Cache response header.
 const (
 	CacheHitMem  = "HIT-MEM"
 	CacheHitDisk = "HIT-DISK"

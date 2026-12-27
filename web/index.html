@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="OlyTheaterRelay — 面向 OlyTheater 的 TMDB 只读中转服务，提供防重放签名与高命中缓存。">
-  <title>OlyTheaterRelay · TMDB 只读中转服务</title>
+  <meta name="description" content="KinelumRelay — 面向 Kinelum 的 TMDB 只读中转服务，提供防重放签名与高命中缓存。">
+  <title>KinelumRelay · TMDB 只读中转服务</title>
   <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
@@ -14,7 +14,7 @@
   <header class="topbar">
     <a class="brand" href="#top" aria-label="回到顶部">
       <span class="brand-mark" aria-hidden="true">O</span>
-      <span class="brand-text">OlyTheater<em>Relay</em></span>
+      <span class="brand-text">Kinelum<em>Relay</em></span>
     </a>
     <nav class="nav" aria-label="页面导航">
       <a href="#modes">接入模式</a>
@@ -29,7 +29,7 @@
     <section class="hero">
       <div class="hero-inner">
         <p class="eyebrow"><span class="eyebrow-line"></span>TMDB Read-Only Relay · Self-Hosted</p>
-        <h1>为 OlyTheater 而生的<br><em>签名中转服务</em></h1>
+        <h1>为 Kinelum 而生的<br><em>签名中转服务</em></h1>
         <p class="lede">严格防重放、高命中缓存、图片加速。单个二进制、零外部依赖，部署在你自己的服务器上。</p>
 
         <div class="hero-actions">
@@ -74,7 +74,7 @@
         <article class="mode-card">
           <div class="mode-tag">可选</div>
           <h3>自定义中转</h3>
-          <p>用户自建部署 OlyTheaterRelay 实例，填入自定义域名与自定义 Signing Secret。</p>
+          <p>用户自建部署 KinelumRelay 实例，填入自定义域名与自定义 Signing Secret。</p>
           <span class="mode-code">customRelay</span>
         </article>
         <article class="mode-card">
@@ -99,11 +99,11 @@
             <tr><th>Header</th><th>格式与约束</th><th>示例</th></tr>
           </thead>
           <tbody>
-            <tr><td><code>X-Oly-Key-Id</code></td><td>密钥版本号</td><td><code>v1</code></td></tr>
-            <tr><td><code>X-Oly-Timestamp</code></td><td>当前校准后 Unix 时间戳（整数秒）</td><td><code>1798115000</code></td></tr>
-            <tr><td><code>X-Oly-Nonce</code></td><td>每次请求全新生成的随机 UUID（小写，无重复）</td><td><code>7f4c9a12-3b6e-4d8a-9c21-8a1f2e3b4c5d</code></td></tr>
-            <tr><td><code>X-Oly-Client-Id</code></td><td>App 首次安装生成的持久 UUID（存 Keychain）</td><td><code>2c1a9f00-1122-4333-8444-5566778899aa</code></td></tr>
-            <tr><td><code>X-Oly-Signature</code></td><td>Base64URL（无 <code>=</code> 填充）编码的 HMAC-SHA256 摘要</td><td><code>K9x2mP...</code></td></tr>
+            <tr><td><code>X-Kinelum-Key-Id</code></td><td>密钥版本号</td><td><code>v1</code></td></tr>
+            <tr><td><code>X-Kinelum-Timestamp</code></td><td>当前校准后 Unix 时间戳（整数秒）</td><td><code>1798115000</code></td></tr>
+            <tr><td><code>X-Kinelum-Nonce</code></td><td>每次请求全新生成的随机 UUID（小写，无重复）</td><td><code>7f4c9a12-3b6e-4d8a-9c21-8a1f2e3b4c5d</code></td></tr>
+            <tr><td><code>X-Kinelum-Client-Id</code></td><td>App 首次安装生成的持久 UUID（存 Keychain）</td><td><code>2c1a9f00-1122-4333-8444-5566778899aa</code></td></tr>
+            <tr><td><code>X-Kinelum-Signature</code></td><td>Base64URL（无 <code>=</code> 填充）编码的 HMAC-SHA256 摘要</td><td><code>K9x2mP...</code></td></tr>
           </tbody>
         </table>
       </div>
@@ -166,11 +166,11 @@ nonisolated enum RelayRequestSigner {
       .replacingOccurrences(of: "/", with: "_")
       .replacingOccurrences(of: "=", with: "")
 
-    request.setValue(keyID, forHTTPHeaderField: "X-Oly-Key-Id")
-    request.setValue(timestamp, forHTTPHeaderField: "X-Oly-Timestamp")
-    request.setValue(nonce, forHTTPHeaderField: "X-Oly-Nonce")
-    request.setValue(clientID, forHTTPHeaderField: "X-Oly-Client-Id")
-    request.setValue(signature, forHTTPHeaderField: "X-Oly-Signature")
+    request.setValue(keyID, forHTTPHeaderField: "X-Kinelum-Key-Id")
+    request.setValue(timestamp, forHTTPHeaderField: "X-Kinelum-Timestamp")
+    request.setValue(nonce, forHTTPHeaderField: "X-Kinelum-Nonce")
+    request.setValue(clientID, forHTTPHeaderField: "X-Kinelum-Client-Id")
+    request.setValue(signature, forHTTPHeaderField: "X-Kinelum-Signature")
   }
 
   private static func canonicalSortedQuery(from items: [URLQueryItem]) -> String {
@@ -212,11 +212,11 @@ nonisolated enum RelayRequestSigner {
     .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
   return {
-    "X-Oly-Key-Id": keyId,
-    "X-Oly-Timestamp": timestamp,
-    "X-Oly-Nonce": nonce,
-    "X-Oly-Client-Id": clientId,
-    "X-Oly-Signature": signature,
+    "X-Kinelum-Key-Id": keyId,
+    "X-Kinelum-Timestamp": timestamp,
+    "X-Kinelum-Nonce": nonce,
+    "X-Kinelum-Client-Id": clientId,
+    "X-Kinelum-Signature": signature,
   };
 }</code></pre>
           </div>
@@ -275,7 +275,7 @@ append_to_response=credits%2Cimages%2Cvideos&amp;language=zh-CN
         </div>
         <div class="callout">
           <h4>响应诊断头</h4>
-          <p><code>X-Oly-Cache</code>（<code>HIT-MEM</code> / <code>HIT-DISK</code> / <code>STALE</code> / <code>MISS</code> / <code>BYPASS</code>）、<code>X-Oly-Server-Time</code>、<code>X-Oly-Request-Id</code>。</p>
+          <p><code>X-Kinelum-Cache</code>（<code>HIT-MEM</code> / <code>HIT-DISK</code> / <code>STALE</code> / <code>MISS</code> / <code>BYPASS</code>）、<code>X-Kinelum-Server-Time</code>、<code>X-Kinelum-Request-Id</code>。</p>
         </div>
         <div class="callout">
           <h4>图片鉴权</h4>
@@ -335,8 +335,8 @@ append_to_response=credits%2Cimages%2Cvideos&amp;language=zh-CN
   <footer class="footer">
     <div class="footer-inner">
       <div>
-        <span class="brand-text">OlyTheater<em>Relay</em></span>
-        <p class="footer-note">Self-hosted TMDB relay for OlyTheater.</p>
+        <span class="brand-text">Kinelum<em>Relay</em></span>
+        <p class="footer-note">Self-hosted TMDB relay for Kinelum.</p>
       </div>
       <p class="attribution">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
       <p class="attribution">IMDb ratings data courtesy of IMDb (https://www.imdb.com/interfaces/), non-commercial use only.</p>

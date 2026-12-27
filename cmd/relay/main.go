@@ -1,4 +1,4 @@
-// Command relay runs the OlyTheaterRelay HTTP server.
+// Command relay runs the KinelumRelay HTTP server.
 package main
 
 import (
@@ -15,20 +15,20 @@ import (
 	"syscall"
 	"time"
 
-	"olytheaterrelay/internal/auth"
-	"olytheaterrelay/internal/cache"
-	"olytheaterrelay/internal/config"
-	"olytheaterrelay/internal/httpapi"
-	"olytheaterrelay/internal/imagecache"
-	"olytheaterrelay/internal/imdb"
-	"olytheaterrelay/internal/ratelimit"
-	"olytheaterrelay/internal/relay"
-	"olytheaterrelay/internal/upstream"
+	"kinelumrelay/internal/auth"
+	"kinelumrelay/internal/cache"
+	"kinelumrelay/internal/config"
+	"kinelumrelay/internal/httpapi"
+	"kinelumrelay/internal/imagecache"
+	"kinelumrelay/internal/imdb"
+	"kinelumrelay/internal/ratelimit"
+	"kinelumrelay/internal/relay"
+	"kinelumrelay/internal/upstream"
 )
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "olytheater-relay:", err)
+		fmt.Fprintln(os.Stderr, "kinelum-relay:", err)
 		os.Exit(1)
 	}
 }

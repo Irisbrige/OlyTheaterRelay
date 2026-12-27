@@ -1,4 +1,4 @@
-// Package httpapi exposes the OlyTheaterRelay HTTP API and the embedded portal.
+// Package httpapi exposes the KinelumRelay HTTP API and the embedded portal.
 package httpapi
 
 import (
@@ -16,14 +16,14 @@ import (
 	"strings"
 	"time"
 
-	"olytheaterrelay/internal/auth"
-	"olytheaterrelay/internal/canonical"
-	"olytheaterrelay/internal/imagecache"
-	"olytheaterrelay/internal/imdb"
-	"olytheaterrelay/internal/ratelimit"
-	"olytheaterrelay/internal/relay"
-	"olytheaterrelay/internal/upstream"
-	"olytheaterrelay/web"
+	"kinelumrelay/internal/auth"
+	"kinelumrelay/internal/canonical"
+	"kinelumrelay/internal/imagecache"
+	"kinelumrelay/internal/imdb"
+	"kinelumrelay/internal/ratelimit"
+	"kinelumrelay/internal/relay"
+	"kinelumrelay/internal/upstream"
+	"kinelumrelay/web"
 )
 
 // Error codes returned by the HTTP layer.
@@ -120,8 +120,8 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	nowUnix := s.now().Unix()
 	reqID := requestID(r)
 
-	sw.Header().Set("X-Oly-Server-Time", strconv.FormatInt(nowUnix, 10))
-	sw.Header().Set("X-Oly-Request-Id", reqID)
+	sw.Header().Set("X-Kinelum-Server-Time", strconv.FormatInt(nowUnix, 10))
+	sw.Header().Set("X-Kinelum-Request-Id", reqID)
 
 	s.route(sw, r)
 
@@ -133,7 +133,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		"method", r.Method,
 		"path", r.URL.Path,
 		"status", status,
-		"cache", sw.Header().Get("X-Oly-Cache"),
+		"cache", sw.Header().Get("X-Kinelum-Cache"),
 		"duration_ms", time.Since(start).Milliseconds(),
 		"request_id", reqID,
 	)
@@ -148,7 +148,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 			s.methodNotAllowed(w)
 			return
 		}
-		w.Header().Set("X-Oly-Cache", relay.CacheBypass)
+		w.Header().Set("X-Kinelum-Cache", relay.CacheBypass)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusOK)
@@ -240,7 +240,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if _, aerr := s.cfg.Auth.Verify(r, !isImage); aerr != nil {
-		w.Header().Set("X-Oly-Server-Time", strconv.FormatInt(aerr.ServerTime, 10))
+		w.Header().Set("X-Kinelum-Server-Time", strconv.FormatInt(aerr.ServerTime, 10))
 		s.writeError(w, http.StatusUnauthorized, aerr.Code, aerr.Message, 0)
 		return
 	}
@@ -267,7 +267,7 @@ func (s *Server) serveTMDB(w http.ResponseWriter, r *http.Request, route canonic
 		s.writeError(w, serr.Status, serr.Code, serr.Message, serr.RetryAfter)
 		return
 	}
-	w.Header().Set("X-Oly-Cache", res.CacheStatus)
+	w.Header().Set("X-Kinelum-Cache", res.CacheStatus)
 	if res.Entry.Status == http.StatusNotFound {
 		s.writeError(w, http.StatusNotFound, CodeNotFound, "Resource not found on upstream", 0)
 		return
@@ -302,7 +302,7 @@ func (s *Server) serveIMDB(w http.ResponseWriter, r *http.Request, route canonic
 	if !route.Batch {
 		rating, ok := s.cfg.IMDB.Lookup(route.Tconst)
 		if !ok {
-			w.Header().Set("X-Oly-Cache", relay.CacheHitMem)
+			w.Header().Set("X-Kinelum-Cache", relay.CacheHitMem)
 			s.writeError(w, http.StatusNotFound, CodeNotFound, "IMDb rating not found", 0)
 			return
 		}
@@ -350,14 +350,14 @@ func (s *Server) serveIMDB(w http.ResponseWriter, r *http.Request, route canonic
 
 func (s *Server) writeIMDBJSON(w http.ResponseWriter, body []byte) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("X-Oly-Cache", relay.CacheHitMem)
+	w.Header().Set("X-Kinelum-Cache", relay.CacheHitMem)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }
 
 func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, size, file string) {
 	if p, ok := s.cfg.ImageCache.Get(size, file); ok {
-		w.Header().Set("X-Oly-Cache", relay.CacheHitDisk)
+		w.Header().Set("X-Kinelum-Cache", relay.CacheHitDisk)
 		s.serveImageFile(w, r, p, file)
 		return
 	}
@@ -394,7 +394,7 @@ func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, size, file s
 	w.Header().Set("Content-Type", imageContentType(file))
 	w.Header().Set("Cache-Control", "public, max-age=2592000, immutable")
 	w.Header().Set("ETag", `"`+file+`"`)
-	w.Header().Set("X-Oly-Cache", relay.CacheMiss)
+	w.Header().Set("X-Kinelum-Cache", relay.CacheMiss)
 	if resp.ContentLength > 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
 	}
@@ -441,7 +441,7 @@ func (s *Server) serveIndex(w http.ResponseWriter) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Oly-Cache", relay.CacheBypass)
+	w.Header().Set("X-Kinelum-Cache", relay.CacheBypass)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }
@@ -463,7 +463,7 @@ func (s *Server) serveAsset(w http.ResponseWriter, name string) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	}
 	w.Header().Set("Cache-Control", "public, max-age=3600")
-	w.Header().Set("X-Oly-Cache", relay.CacheBypass)
+	w.Header().Set("X-Kinelum-Cache", relay.CacheBypass)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }
@@ -474,8 +474,8 @@ func (s *Server) methodNotAllowed(w http.ResponseWriter) {
 }
 
 func (s *Server) writeError(w http.ResponseWriter, status int, code, message string, retryAfter int) {
-	if w.Header().Get("X-Oly-Cache") == "" {
-		w.Header().Set("X-Oly-Cache", relay.CacheBypass)
+	if w.Header().Get("X-Kinelum-Cache") == "" {
+		w.Header().Set("X-Kinelum-Cache", relay.CacheBypass)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

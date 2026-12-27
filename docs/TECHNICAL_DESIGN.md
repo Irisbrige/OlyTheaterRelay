@@ -1,10 +1,10 @@
-# OlyTheaterRelay 技术架构与安全设计文档
+# KinelumRelay 技术架构与安全设计文档
 
 | 属性 | 内容 |
 | --- | --- |
-| 服务名称 | **OlyTheaterRelay** |
+| 服务名称 | **KinelumRelay** |
 | 运行平台 | Cloudflare Workers（TypeScript / ES Modules） |
-| 关联客户端 | `OlyTheater`（macOS 首发，预留 iOS / iPadOS / visionOS） |
+| 关联客户端 | `Kinelum`（macOS 首发，预留 iOS / iPadOS / visionOS） |
 | 核心组件 | Cloudflare Workers + Edge Cache (`caches.default`) + Workers KV + Durable Objects（Nonce 防重放）+ Rate Limiting |
 | 文档状态 | 设计定稿（仅文档阶段，暂未开始编码） |
 
@@ -15,13 +15,13 @@
 为同时满足 **“严格防重放（每个请求都有唯一 Nonce/时间戳/签名）”** 与 **“极高缓存命中率（所有用户共享同一份缓存）”** 这两个看似矛盾的目标，Worker 必须严格按以下顺序执行，**将鉴权层与缓存层彻底解耦**：
 
 ```text
-客户端请求 (携带 X-Oly-Key-Id / Timestamp / Nonce / Client-Id / Signature)
+客户端请求 (携带 X-Kinelum-Key-Id / Timestamp / Nonce / Client-Id / Signature)
    │
    ▼
 [1. 边缘基础过滤] ── 非 GET / 非白名单路径 / 超长 URL ──▶ 403 / 405
    │
    ▼
-[2. 速率限制] ────── 按 CF-Connecting-IP & X-Oly-Client-Id ──▶ 429
+[2. 速率限制] ────── 按 CF-Connecting-IP & X-Kinelum-Client-Id ──▶ 429
    │
    ▼
 [3. 签名与防重放校验]
@@ -29,14 +29,14 @@
    ├─ HMAC-SHA256 验签 (支持主/备双密钥) ─ 失败 ──▶ 401 (ERR_INVALID_SIGNATURE)
    └─ 分片 Durable Object 一次性 Nonce 去重 ─ 重复 ──▶ 401 (ERR_NONCE_REPLAYED)
    │
-   ▼  【鉴权通过后，彻底剥离所有 X-Oly-* 鉴权头与设备标识】
+   ▼  【鉴权通过后，彻底剥离所有 X-Kinelum-* 鉴权头与设备标识】
 [4. 构造规范缓存键 (Canonical Cache Key)]
    └─ 仅保留白名单路径 + 标准化语言 + 字典序排序的白名单 Query 参数
    │
    ▼
 [5. 多级缓存查询]
-   ├─ L1: Cloudflare Edge Cache (caches.default) ── HIT ──▶ 立即返回 (X-Oly-Cache: HIT-EDGE)
-   ├─ L2: Cloudflare KV (仅热点 JSON 路由) ─────── HIT ──▶ 回填 L1 并返回 (X-Oly-Cache: HIT-KV)
+   ├─ L1: Cloudflare Edge Cache (caches.default) ── HIT ──▶ 立即返回 (X-Kinelum-Cache: HIT-EDGE)
+   ├─ L2: Cloudflare KV (仅热点 JSON 路由) ─────── HIT ──▶ 回填 L1 并返回 (X-Kinelum-Cache: HIT-KV)
    └─ MISS / Stale ──▶ 注入环境变量 TMDB_READ_ACCESS_TOKEN 请求上游 TMDB
                          ├─ 200 OK ──▶ ctx.waitUntil() 异步写入 L1 & L2，返回客户端
                          ├─ 404    ──▶ 短时负缓存 (5 分钟) 防穿透
@@ -47,7 +47,7 @@
 
 ## 2. 路由与参数白名单设计
 
-Worker **绝不做无限制全路径透明反代**，仅允许 `OlyTheater` 业务所需的只读 `GET` 接口，避免被利用刷取非业务接口或写入操作。
+Worker **绝不做无限制全路径透明反代**，仅允许 `Kinelum` 业务所需的只读 `GET` 接口，避免被利用刷取非业务接口或写入操作。
 
 ### 2.1 JSON 目录接口（`/v1/tmdb/*`）
 
@@ -89,7 +89,7 @@ Worker **绝不做无限制全路径透明反代**，仅允许 `OlyTheater` 业�
 
 不同用户设备、不同地区设置、不同参数顺序会导致同一资源产生大量重复缓存键。Worker 必须在构造缓存键前执行 **6 项规范化**：
 
-1. **彻底剥离鉴权与设备信息**：缓存键与 `X-Oly-*` 头、`User-Agent`、`CF-Connecting-IP` 完全无关；内部构造虚拟规范 URL：`https://cache.olytheater.internal/v1/tmdb/{path}?{canonicalQuery}`。
+1. **彻底剥离鉴权与设备信息**：缓存键与 `X-Kinelum-*` 头、`User-Agent`、`CF-Connecting-IP` 完全无关；内部构造虚拟规范 URL：`https://cache.kinelum.internal/v1/tmdb/{path}?{canonicalQuery}`。
 2. **查询参数白名单过滤**：丢弃所有非白名单 Query 参数（彻底免疫攻击者通过 `?_=random` 穿透缓存）。
 3. **参数键字典序排序**：`?page=1&language=zh-CN` 与 `?language=zh-CN&page=1` 归一化为同一个键。
 4. **语言代码归一化（Language Bucketing）**：
@@ -108,7 +108,7 @@ Worker **绝不做无限制全路径透明反代**，仅允许 `OlyTheater` 业�
 
 | 层级 | 存储介质 | 适用范围 | 作用与特点 |
 | --- | --- | --- | --- |
-| **L0（客户端本地）** | `OlyTheater` 内存 + 磁盘缓存 | 全部 JSON 与海报图片 | 减少客户端重复发请求，海报墙二次进入零网络耗时 |
+| **L0（客户端本地）** | `Kinelum` 内存 + 磁盘缓存 | 全部 JSON 与海报图片 | 减少客户端重复发请求，海报墙二次进入零网络耗时 |
 | **L1（边缘 PoP 缓存）** | Cloudflare `caches.default` | 全部 JSON 与全部图片 | 免费、无限流量、同机房毫秒级命中；缺点是按 Cloudflare PoP 隔离 |
 | **L2（全球共享热缓存）** | Cloudflare Workers KV | **仅高复用 JSON 路由**（榜单/详情/类型/配置，不存图片与长尾搜索） | 解决冷门 PoP 未命中问题：香港用户刚刷过的《沙丘 2》详情，新加坡/东京/美国用户立刻命中 KV 并回填当地 L1，全球总命中率轻松达 **95%+** |
 
@@ -163,7 +163,7 @@ Worker **绝不做无限制全路径透明反代**，仅允许 `OlyTheater` 业�
 ```jsonc
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "olytheater-relay",
+  "name": "kinelum-relay",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "observability": {
@@ -235,11 +235,11 @@ Worker **绝不做无限制全路径透明反代**，仅允许 `OlyTheater` 业�
 ### 5.2 API 请求签名与防重放（`/v1/tmdb/*`）
 
 1. **必备请求头**：
-   - `X-Oly-Key-Id`：密钥版本号（如 `v1`）
-   - `X-Oly-Timestamp`：客户端当前 Unix 时间戳（秒，整数）
-   - `X-Oly-Nonce`：单次请求随机唯一值（推荐 UUIDv4 或 16 字节小写 Hex，长度 `16..64`）
-   - `X-Oly-Client-Id`：客户端安装实例唯一 UUID（持久化在客户端 Keychain，用于分片与限流）
-   - `X-Oly-Signature`：Base64URL（无填充）编码的 HMAC-SHA256 签名
+   - `X-Kinelum-Key-Id`：密钥版本号（如 `v1`）
+   - `X-Kinelum-Timestamp`：客户端当前 Unix 时间戳（秒，整数）
+   - `X-Kinelum-Nonce`：单次请求随机唯一值（推荐 UUIDv4 或 16 字节小写 Hex，长度 `16..64`）
+   - `X-Kinelum-Client-Id`：客户端安装实例唯一 UUID（持久化在客户端 Keychain，用于分片与限流）
+   - `X-Kinelum-Signature`：Base64URL（无填充）编码的 HMAC-SHA256 签名
 2. **规范签名串（Canonical String）**：
    ```text
    {METHOD}\n
@@ -250,8 +250,8 @@ Worker **绝不做无限制全路径透明反代**，仅允许 `OlyTheater` 业�
    {CLIENT_ID}
    ```
 3. **验证步骤**：
-   - **Step A（时间窗口）**：检查 `|serverNow - timestamp| <= MAX_TIMESTAMP_SKEW_SECONDS`（默认 60s）。超窗返回 `401` + `ERR_TIMESTAMP_EXPIRED` + `X-Oly-Server-Time: <serverNow>`，客户端据此自动校准本地时钟偏移后重试一次。
-   - **Step B（常量时间 HMAC 验签）**：根据 `X-Oly-Key-Id` 查找 `SIGNING_SECRET_CURRENT` 或 `SIGNING_SECRET_PREVIOUS`，使用 Web Crypto `crypto.subtle.verify("HMAC", key, sigBytes, payloadBytes)` 完成常量时间比对，防止时序侧信道攻击。
+   - **Step A（时间窗口）**：检查 `|serverNow - timestamp| <= MAX_TIMESTAMP_SKEW_SECONDS`（默认 60s）。超窗返回 `401` + `ERR_TIMESTAMP_EXPIRED` + `X-Kinelum-Server-Time: <serverNow>`，客户端据此自动校准本地时钟偏移后重试一次。
+   - **Step B（常量时间 HMAC 验签）**：根据 `X-Kinelum-Key-Id` 查找 `SIGNING_SECRET_CURRENT` 或 `SIGNING_SECRET_PREVIOUS`，使用 Web Crypto `crypto.subtle.verify("HMAC", key, sigBytes, payloadBytes)` 完成常量时间比对，防止时序侧信道攻击。
    - **Step C（强一致 Nonce 去重 — `NonceGuardDO`）**：
      - **为什么不用 KV 做 Nonce 去重？** KV 是最终一致性（多节点间延迟可达数十秒），无法阻止同一秒内的并发重放；且 KV 免费额度仅 1,000 次写入/天，高频写入成本高。
      - **为什么用分片 Durable Object（`NonceGuardDO`）？**
@@ -265,14 +265,14 @@ Worker **绝不做无限制全路径透明反代**，仅允许 `OlyTheater` 业�
 单页海报墙可能同时并发加载 30~50 张海报，如果每张图片都穿透 DO 做一次性 Nonce 校验，既增加延迟也放大 DO 调用量。因此图片接口采用 **“短时效图片票据 + 路径绑定签名”** 的差异化策略：
 
 - **方案（推荐，兼顾安全与极速加载）**：
-  1. 方案 A（V1.0 极简）：图片请求复用与 API 相同的 `X-Oly-*` 签名头与时间窗校验（`±60s`），但 **Nonce 去重仅在 L1 边缘内存/Cache 轻量校验或跳过 DO**，配合严格的 `IMG_RATE_LIMITER`（单 IP/客户端 300 次/分钟）与尺寸白名单。抓包者在 60s 后链接即作废，且无法篡改图片路径或刷取 `original` 原图。
+  1. 方案 A（V1.0 极简）：图片请求复用与 API 相同的 `X-Kinelum-*` 签名头与时间窗校验（`±60s`），但 **Nonce 去重仅在 L1 边缘内存/Cache 轻量校验或跳过 DO**，配合严格的 `IMG_RATE_LIMITER`（单 IP/客户端 300 次/分钟）与尺寸白名单。抓包者在 60s 后链接即作废，且无法篡改图片路径或刷取 `original` 原图。
   2. 方案 B（V1.5 进阶，支持标准 `URLCache` / `AsyncImage` 友好）：客户端通过已签名的 `GET /v1/auth/image-token` 换取一个 30 分钟有效的绑定 `clientId` 的短期 Token，图片 URL 或 Header 携带该 Token；Worker 验签通过后放行并命中全球 CDN 边缘缓存。
 
 ### 5.4 V1.5 安全演进：Apple App Attest 升级预留
 
-若未来 `OlyTheater` 用户规模扩大，面临专业逆向者提取静态 `SIGNING_SECRET` 的风险，可在现有签名框架上**零破坏升级**：
+若未来 `Kinelum` 用户规模扩大，面临专业逆向者提取静态 `SIGNING_SECRET` 的风险，可在现有签名框架上**零破坏升级**：
 1. 客户端通过 Apple `DCAppAttestService` 向 `/v1/auth/attest` 提交硬件级证明；
-2. Worker 验证 Apple 证书链后，为该设备签发独立的短期对称密钥（存 Durable Object，有效期 24 小时）与 `X-Oly-Key-Id: dev_<deviceId>`；
+2. Worker 验证 Apple 证书链后，为该设备签发独立的短期对称密钥（存 Durable Object，有效期 24 小时）与 `X-Kinelum-Key-Id: dev_<deviceId>`；
 3. 后续所有请求仍沿用完全相同的 HMAC + Timestamp + Nonce 签名协议，只是密钥从“全局应用密钥”升级为“一机一密动态密钥”。
 
 ---
@@ -282,9 +282,9 @@ Worker **绝不做无限制全路径透明反代**，仅允许 `OlyTheater` 业�
 ### 6.1 诊断响应头（脱敏安全）
 
 每个响应均附加轻量诊断头，便于客户端排查命中率与延迟：
-- `X-Oly-Cache`：`HIT-EDGE` | `HIT-KV` | `STALE-KV` | `MISS` | `BYPASS`
-- `X-Oly-Server-Time`：服务端当前 Unix 秒时间戳
-- `X-Oly-Request-Id`：Cloudflare Ray ID（用于日志关联）
+- `X-Kinelum-Cache`：`HIT-EDGE` | `HIT-KV` | `STALE-KV` | `MISS` | `BYPASS`
+- `X-Kinelum-Server-Time`：服务端当前 Unix 秒时间戳
+- `X-Kinelum-Request-Id`：Cloudflare Ray ID（用于日志关联）
 
 > 日志严禁打印 `TMDB_READ_ACCESS_TOKEN`、`SIGNING_SECRET_*` 与完整 `Authorization` 头。
 

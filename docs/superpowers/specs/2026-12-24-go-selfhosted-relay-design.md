@@ -1,4 +1,4 @@
-# OlyTheaterRelay Go 自托管版设计规格
+# KinelumRelay Go 自托管版设计规格
 
 日期：2026-12-24
 状态：已确认
@@ -42,10 +42,10 @@
 1. `/health`、`/` 与 `/assets/*` 直接放行（公开）。
 2. 非 GET → `405`；超长 URL → `414`；非 `/v1/tmdb/*` 或 `/v1/img/*` → `403 ERR_PATH_NOT_ALLOWED`。
 3. 路径白名单与参数格式校验（不合法 → `403`）。
-4. 限流：IP 与 `X-Oly-Client-Id` 双维度，超限 → `429 ERR_RATE_LIMITED` + `Retry-After`。
+4. 限流：IP 与 `X-Kinelum-Client-Id` 双维度，超限 → `429 ERR_RATE_LIMITED` + `Retry-After`。
 5. 鉴权：时间窗（±`MAX_TIMESTAMP_SKEW_SECONDS`，默认 60s）→ 验签 → Nonce 去重（仅 JSON 路由）。
 6. 构造规范缓存键（剥离全部鉴权/设备信息）并查询缓存/回源。
-7. 响应附加 `X-Oly-Server-Time`、`X-Oly-Request-Id`、`X-Oly-Cache`。
+7. 响应附加 `X-Kinelum-Server-Time`、`X-Kinelum-Request-Id`、`X-Kinelum-Cache`。
 
 ## 5. 规范化规则
 

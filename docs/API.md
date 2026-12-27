@@ -1,6 +1,6 @@
-# OlyTheaterRelay API 参考
+# KinelumRelay API 参考
 
-本文档描述 OlyTheaterRelay 当前版本提供的全部 HTTP 接口，包括公开端点、TMDB 只读中转、图片加速、IMDb 评分查询、鉴权、缓存、限流与错误码。
+本文档描述 KinelumRelay 当前版本提供的全部 HTTP 接口，包括公开端点、TMDB 只读中转、图片加速、IMDb 评分查询、鉴权、缓存、限流与错误码。
 
 - 签名算法与客户端恢复策略见 [`CLIENT_INTEGRATION.md`](CLIENT_INTEGRATION.md)
 - 配置项与部署方式见 [`README.md`](../README.md) 与 [`DEPLOYMENT.md`](../DEPLOYMENT.md)
@@ -25,11 +25,11 @@
 
 | Header | 约束 | 示例 |
 | --- | --- | --- |
-| `X-Oly-Key-Id` | 密钥版本号，必须匹配服务端当前或备用密钥 | `v1` |
-| `X-Oly-Timestamp` | 当前 Unix 时间戳（秒），与服务端偏差不得超过 `MAX_TIMESTAMP_SKEW_SECONDS`（默认 ±60 秒） | `1798115000` |
-| `X-Oly-Nonce` | 随机唯一值，匹配 `^[A-Za-z0-9_-]{16,64}$` | `7f4c9a12-3b6e-4d8a-9c21-8a1f2e3b4c5d` |
-| `X-Oly-Client-Id` | 客户端持久 ID，匹配 `^[A-Za-z0-9_-]{8,64}$` | `2c1a9f00-1122-4333-8444-5566778899aa` |
-| `X-Oly-Signature` | Base64URL（无 `=` 填充）编码的 HMAC-SHA256 摘要 | `K9x2mP...` |
+| `X-Kinelum-Key-Id` | 密钥版本号，必须匹配服务端当前或备用密钥 | `v1` |
+| `X-Kinelum-Timestamp` | 当前 Unix 时间戳（秒），与服务端偏差不得超过 `MAX_TIMESTAMP_SKEW_SECONDS`（默认 ±60 秒） | `1798115000` |
+| `X-Kinelum-Nonce` | 随机唯一值，匹配 `^[A-Za-z0-9_-]{16,64}$` | `7f4c9a12-3b6e-4d8a-9c21-8a1f2e3b4c5d` |
+| `X-Kinelum-Client-Id` | 客户端持久 ID，匹配 `^[A-Za-z0-9_-]{8,64}$` | `2c1a9f00-1122-4333-8444-5566778899aa` |
+| `X-Kinelum-Signature` | Base64URL（无 `=` 填充）编码的 HMAC-SHA256 摘要 | `K9x2mP...` |
 
 签名规范串：
 
@@ -50,7 +50,7 @@ API 请求按以下顺序处理，命中即返回，不再继续：
 1. 方法检查：非 `GET` → `405 ERR_METHOD_NOT_ALLOWED`
 2. URL 长度检查：`len(RequestURI) > MAX_URL_LENGTH`（默认 2048）→ `414 ERR_URL_TOO_LONG`
 3. 路径白名单与路径参数校验 → `403 ERR_PATH_NOT_ALLOWED`
-4. 限流（IP 与 `X-Oly-Client-Id` 双维度）→ `429 ERR_RATE_LIMITED`
+4. 限流（IP 与 `X-Kinelum-Client-Id` 双维度）→ `429 ERR_RATE_LIMITED`
 5. 鉴权（时间窗、HMAC 签名、Nonce）→ `401`
 6. 路由处理（缓存/回源/本地索引查询）
 
@@ -62,11 +62,11 @@ API 请求按以下顺序处理，命中即返回，不再继续：
 
 | Header | 说明 |
 | --- | --- |
-| `X-Oly-Server-Time` | 服务端当前 Unix 时间戳（秒），用于客户端时钟校准 |
-| `X-Oly-Request-Id` | 请求 ID；若存在 `CF-Ray` 头则复用其值，否则为随机 16 位十六进制字符串 |
-| `X-Oly-Cache` | 缓存状态：`HIT-MEM`、`HIT-DISK`、`STALE`、`MISS`、`BYPASS` |
+| `X-Kinelum-Server-Time` | 服务端当前 Unix 时间戳（秒），用于客户端时钟校准 |
+| `X-Kinelum-Request-Id` | 请求 ID；若存在 `CF-Ray` 头则复用其值，否则为随机 16 位十六进制字符串 |
+| `X-Kinelum-Cache` | 缓存状态：`HIT-MEM`、`HIT-DISK`、`STALE`、`MISS`、`BYPASS` |
 
-`X-Oly-Cache` 语义：
+`X-Kinelum-Cache` 语义：
 
 | 值 | 含义 |
 | --- | --- |
@@ -90,13 +90,13 @@ API 请求按以下顺序处理，命中即返回，不再继续：
 }
 ```
 
-错误响应头包含 `Content-Type: application/json; charset=utf-8`、`Cache-Control: no-store`、`X-Oly-Cache: BYPASS`（IMDb 单条 404 例外，为 `HIT-MEM`）；`429` 与 `503` 会附带 `Retry-After`（秒）。
+错误响应头包含 `Content-Type: application/json; charset=utf-8`、`Cache-Control: no-store`、`X-Kinelum-Cache: BYPASS`（IMDb 单条 404 例外，为 `HIT-MEM`）；`429` 与 `503` 会附带 `Retry-After`（秒）。
 
 | HTTP | 错误码 | 触发条件 |
 | --- | --- | --- |
 | `400` | `ERR_BAD_REQUEST` | Query 百分号编码非法；IMDb 批量 `ids` 为空、含非法 ID 或超过 100 个唯一 ID |
 | `401` | `ERR_INVALID_SIGNATURE` | 缺少或格式错误的鉴权头、未知 Key Id、签名不匹配 |
-| `401` | `ERR_TIMESTAMP_EXPIRED` | 时间戳超出允许窗口（响应含 `serverTime` 与 `X-Oly-Server-Time`） |
+| `401` | `ERR_TIMESTAMP_EXPIRED` | 时间戳超出允许窗口（响应含 `serverTime` 与 `X-Kinelum-Server-Time`） |
 | `401` | `ERR_NONCE_REPLAYED` | JSON 路由重复使用同一 Nonce |
 | `403` | `ERR_PATH_NOT_ALLOWED` | 路径不在白名单、路径参数非法、图片尺寸/文件名非法、非法 IMDb `tconst` |
 | `404` | `ERR_NOT_FOUND` | 上游 TMDB/图片 404；IMDb 单条未收录；不存在的静态资源 |
@@ -118,7 +118,7 @@ API 请求按以下顺序处理，命中即返回，不再继续：
 
 健康检查与时钟基准，同时返回 IMDb 数据集状态。
 
-响应头：`Content-Type: application/json; charset=utf-8`、`Cache-Control: no-store`、`X-Oly-Cache: BYPASS`。
+响应头：`Content-Type: application/json; charset=utf-8`、`Cache-Control: no-store`、`X-Kinelum-Cache: BYPASS`。
 
 ```json
 {
@@ -144,7 +144,7 @@ API 请求按以下顺序处理，命中即返回，不再继续：
 
 内嵌服务门户页（HTML），包含接入文档与实时状态探测。
 
-响应头：`Content-Type: text/html; charset=utf-8`、`Cache-Control: no-cache`、`X-Oly-Cache: BYPASS`。
+响应头：`Content-Type: text/html; charset=utf-8`、`Cache-Control: no-cache`、`X-Kinelum-Cache: BYPASS`。
 
 ### 2.3 `GET /assets/{name}`
 
@@ -214,7 +214,7 @@ API 请求按以下顺序处理，命中即返回，不再继续：
 | `ja` / `ko` / `fr` / `de` / `es` / `it` / `pt` / `ru` / `hi` | `ja-JP` / `ko-KR` / `fr-FR` / `de-DE` / `es-ES` / `it-IT` / `pt-BR` / `ru-RU` / `hi-IN` |
 | 其它或空值 | `en-US` |
 
-规范化后的参数按键名字典序排序、按 RFC 3986 编码后发往 TMDB，并作为缓存键的一部分。缓存键与 `X-Oly-*` 头、客户端 IP、User-Agent 无关。
+规范化后的参数按键名字典序排序、按 RFC 3986 编码后发往 TMDB，并作为缓存键的一部分。缓存键与 `X-Kinelum-*` 头、客户端 IP、User-Agent 无关。
 
 ### 3.3 缓存策略与响应头
 
@@ -236,21 +236,21 @@ API 请求按以下顺序处理，命中即返回，不再继续：
 
 - `Content-Type`：沿用上游值；缺失时 `application/json; charset=utf-8`
 - `ETag`：上游返回时透传
-- `X-Oly-Cache`：`HIT-MEM` / `HIT-DISK` / `STALE` / `MISS`
+- `X-Kinelum-Cache`：`HIT-MEM` / `HIT-DISK` / `STALE` / `MISS`
 - 响应体：TMDB 原始 JSON
 
-上游 `404` 会以负缓存保存 5 分钟，客户端收到 `404 ERR_NOT_FOUND`（首次 `X-Oly-Cache: MISS`，负缓存命中时为 `HIT-MEM`）。
+上游 `404` 会以负缓存保存 5 分钟，客户端收到 `404 ERR_NOT_FOUND`（首次 `X-Kinelum-Cache: MISS`，负缓存命中时为 `HIT-MEM`）。
 
 ### 3.4 请求与响应示例
 
 ```http
 GET /v1/tmdb/movie/693134?language=zh-Hans-CN&append_to_response=videos,credits&_=rand HTTP/1.1
 Host: relay.example.com
-X-Oly-Key-Id: v1
-X-Oly-Timestamp: 1798115000
-X-Oly-Nonce: 7f4c9a12-3b6e-4d8a-9c21-8a1f2e3b4c5d
-X-Oly-Client-Id: 2c1a9f00-1122-4333-8444-5566778899aa
-X-Oly-Signature: K9x2mP...
+X-Kinelum-Key-Id: v1
+X-Kinelum-Timestamp: 1798115000
+X-Kinelum-Nonce: 7f4c9a12-3b6e-4d8a-9c21-8a1f2e3b4c5d
+X-Kinelum-Client-Id: 2c1a9f00-1122-4333-8444-5566778899aa
+X-Kinelum-Signature: K9x2mP...
 ```
 
 发往上游的规范化 Query 为 `append_to_response=credits%2Cvideos&language=zh-CN`（`_` 参数被丢弃，`language` 被归一化，`append_to_response` 被排序）。
@@ -258,9 +258,9 @@ X-Oly-Signature: K9x2mP...
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json; charset=utf-8
-X-Oly-Cache: MISS
-X-Oly-Server-Time: 1798115000
-X-Oly-Request-Id: 5b0e2c7f9a1d4e63
+X-Kinelum-Cache: MISS
+X-Kinelum-Server-Time: 1798115000
+X-Kinelum-Request-Id: 5b0e2c7f9a1d4e63
 
 {"id":693134,"title":"沙丘2",...}
 ```
@@ -274,7 +274,7 @@ X-Oly-Request-Id: 5b0e2c7f9a1d4e63
 | 超时 | `504 ERR_UPSTREAM_UNAVAILABLE` |
 | 其它非 200 状态或网络错误 | `502 ERR_UPSTREAM_UNAVAILABLE` |
 
-若存在过期缓存条目，上述错误会降级为 `200` + `X-Oly-Cache: STALE`。
+若存在过期缓存条目，上述错误会降级为 `200` + `X-Kinelum-Cache: STALE`。
 
 ---
 
@@ -302,7 +302,7 @@ GET /v1/img/{size}/{file}
 
 图片缓存在 `DATA_DIR/cache/images/{size}/{file}`，按字节上限 LRU 淘汰。
 
-| 情况 | 状态码 | `X-Oly-Cache` | 说明 |
+| 情况 | 状态码 | `X-Kinelum-Cache` | 说明 |
 | --- | --- | --- | --- |
 | 磁盘命中 | `200` | `HIT-DISK` | 直接返回本地文件 |
 | 磁盘命中且 `If-None-Match` 匹配 | `304` | `HIT-DISK` | 条件请求 |
@@ -331,7 +331,7 @@ GET /v1/img/{size}/{file}
 基于 IMDb 官方 `title.ratings.tsv.gz` 数据集提供评分查询。数据集由服务端在进程内下载/解析并按刷新周期更新，查询命中本地内存索引，不回源 TMDB。
 
 - 鉴权与限流：与 `/v1/tmdb/*` 完全一致（时间窗 + HMAC-SHA256 + 一次性 Nonce；使用 API 限流器）。
-- 响应头：`Content-Type: application/json; charset=utf-8`、`X-Oly-Cache: HIT-MEM`。
+- 响应头：`Content-Type: application/json; charset=utf-8`、`X-Kinelum-Cache: HIT-MEM`。
 - 数据集未就绪或功能关闭时，以下两个路由均返回 `503 ERR_IMDB_UNAVAILABLE`，并带 `Retry-After: 60`。
 
 ### 5.1 单条查询
@@ -358,7 +358,7 @@ GET /v1/imdb/ratings/{tconst}
 | `averageRating` | number | 平均评分 |
 | `numVotes` | integer | 投票数 |
 
-未收录：`404 ERR_NOT_FOUND`，`X-Oly-Cache: HIT-MEM`。
+未收录：`404 ERR_NOT_FOUND`，`X-Kinelum-Cache: HIT-MEM`。
 
 ### 5.2 批量查询
 
@@ -395,7 +395,7 @@ GET /v1/imdb/ratings?ids=tt0111161,tt0068646,...
 | API 限流器 | `/v1/tmdb/*`、`/v1/imdb/*` | 120 次 / 60 秒 | `RATE_LIMIT_API`、`RATE_LIMIT_WINDOW_SECONDS` |
 | 图片限流器 | `/v1/img/*` | 300 次 / 60 秒 | `RATE_LIMIT_IMG`、`RATE_LIMIT_WINDOW_SECONDS` |
 
-- 同时按 `ip:<客户端IP>` 与 `cid:<X-Oly-Client-Id>` 两个 key 计数，任一超限即返回 `429 ERR_RATE_LIMITED` 并附带 `Retry-After`（剩余秒数）。
+- 同时按 `ip:<客户端IP>` 与 `cid:<X-Kinelum-Client-Id>` 两个 key 计数，任一超限即返回 `429 ERR_RATE_LIMITED` 并附带 `Retry-After`（剩余秒数）。
 - 客户端 IP 默认取 TCP 对端地址；当 `TRUST_PROXY=true` 时依次信任 `CF-Connecting-IP`、`X-Forwarded-For` 的首个地址。
 - 上游 TMDB 返回 429 时，JSON 路由同样返回 `429 ERR_RATE_LIMITED`（`Retry-After` 来自上游）。
 

@@ -1,6 +1,6 @@
-# OlyTheaterRelay 部署文档
+# KinelumRelay 部署文档
 
-本文档描述如何将 OlyTheaterRelay 以「单二进制 + systemd + 反向代理」的形式部署到一台自有 Linux 服务器上。
+本文档描述如何将 KinelumRelay 以「单二进制 + systemd + 反向代理」的形式部署到一台自有 Linux 服务器上。
 
 - 运行形态：单个静态二进制，无数据库、无外部依赖
 - 前端门户页通过 `go:embed` 打包在二进制内，服务器上不需要 `web/` 目录
@@ -41,7 +41,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 make build
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 make build
 ```
 
-产物为 `bin/olytheater-relay`（约 7 MB）。`CGO_ENABLED=0` 保证生成静态二进制，不依赖服务器 glibc 版本。
+产物为 `bin/kinelum-relay`（约 7 MB）。`CGO_ENABLED=0` 保证生成静态二进制，不依赖服务器 glibc 版本。
 
 同时生成签名密钥：
 
@@ -60,14 +60,14 @@ openssl rand -base64 48   # 用作 IMG_TOKEN_SECRET（预留字段，可留空�
 
 | 本地文件 | 服务器位置 | 说明 |
 | --- | --- | --- |
-| `bin/olytheater-relay` | `/opt/olytheater-relay/olytheater-relay` | 二进制（含内嵌门户页） |
-| `.env.example` | `/etc/olytheater-relay/env` | 配置模板，上传后编辑 |
-| `deploy/olytheater-relay.service` | `/etc/systemd/system/olytheater-relay.service` | systemd unit |
+| `bin/kinelum-relay` | `/opt/kinelum-relay/kinelum-relay` | 二进制（含内嵌门户页） |
+| `.env.example` | `/etc/kinelum-relay/env` | 配置模板，上传后编辑 |
+| `deploy/kinelum-relay.service` | `/etc/systemd/system/kinelum-relay.service` | systemd unit |
 
 ```bash
-scp bin/olytheater-relay            user@server:/tmp/olytheater-relay
+scp bin/kinelum-relay            user@server:/tmp/kinelum-relay
 scp .env.example                    user@server:/tmp/oly-relay.env
-scp deploy/olytheater-relay.service user@server:/tmp/olytheater-relay.service
+scp deploy/kinelum-relay.service user@server:/tmp/kinelum-relay.service
 ```
 
 ---
@@ -79,18 +79,18 @@ scp deploy/olytheater-relay.service user@server:/tmp/olytheater-relay.service
 ### 4.1 创建运行用户与目录
 
 ```bash
-sudo useradd --system --home /opt/olytheater-relay --shell /usr/sbin/nologin olytheater
-sudo mkdir -p /opt/olytheater-relay /etc/olytheater-relay /var/lib/olytheater-relay
-sudo install -m 755 /tmp/olytheater-relay /opt/olytheater-relay/olytheater-relay
-sudo install -m 600 /tmp/oly-relay.env /etc/olytheater-relay/env
-sudo chown -R olytheater:olytheater /var/lib/olytheater-relay /etc/olytheater-relay
+sudo useradd --system --home /opt/kinelum-relay --shell /usr/sbin/nologin kinelum
+sudo mkdir -p /opt/kinelum-relay /etc/kinelum-relay /var/lib/kinelum-relay
+sudo install -m 755 /tmp/kinelum-relay /opt/kinelum-relay/kinelum-relay
+sudo install -m 600 /tmp/oly-relay.env /etc/kinelum-relay/env
+sudo chown -R kinelum:kinelum /var/lib/kinelum-relay /etc/kinelum-relay
 ```
 
 目录用途：
 
-- `/opt/olytheater-relay`：二进制所在目录（只读）
-- `/etc/olytheater-relay/env`：配置与密钥（权限 `600`）
-- `/var/lib/olytheater-relay`：缓存数据根目录（`DATA_DIR`）
+- `/opt/kinelum-relay`：二进制所在目录（只读）
+- `/etc/kinelum-relay/env`：配置与密钥（权限 `600`）
+- `/var/lib/kinelum-relay`：缓存数据根目录（`DATA_DIR`）
   - `cache/json/`：JSON 磁盘缓存
   - `cache/images/`：图片磁盘缓存
   - `imdb/`：IMDb 评分数据集缓存（`title.ratings.tsv.gz`，可删除重建）
@@ -98,14 +98,14 @@ sudo chown -R olytheater:olytheater /var/lib/olytheater-relay /etc/olytheater-re
 ### 4.2 编辑配置
 
 ```bash
-sudo vim /etc/olytheater-relay/env
+sudo vim /etc/kinelum-relay/env
 ```
 
 生产环境至少需要修改以下项（其余保持默认即可，完整说明见第 5 节）：
 
 ```dotenv
 LISTEN_ADDR=127.0.0.1:8787
-DATA_DIR=/var/lib/olytheater-relay
+DATA_DIR=/var/lib/kinelum-relay
 ENVIRONMENT=production
 TRUST_PROXY=true
 
@@ -117,29 +117,29 @@ SIGNING_KEY_ID_CURRENT=v1
 要点：
 
 - `LISTEN_ADDR=127.0.0.1:8787`：只监听本机回环，由反向代理对外提供 HTTPS
-- `DATA_DIR=/var/lib/olytheater-relay`：必须与 systemd unit 中的 `ReadWritePaths` 一致
+- `DATA_DIR=/var/lib/kinelum-relay`：必须与 systemd unit 中的 `ReadWritePaths` 一致
 - `TRUST_PROXY=true`：部署在 Nginx/Caddy 之后时开启，限流才能按真实客户端 IP 统计
 - 若服务器直连公网、不挂反向代理，可改为 `LISTEN_ADDR=:8787` 并保持 `TRUST_PROXY=false`（注意此时没有 HTTPS，不建议用于生产）
 
 ### 4.3 安装 systemd 服务
 
 ```bash
-sudo install -m 644 /tmp/olytheater-relay.service /etc/systemd/system/olytheater-relay.service
+sudo install -m 644 /tmp/kinelum-relay.service /etc/systemd/system/kinelum-relay.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now olytheater-relay
-sudo systemctl status olytheater-relay --no-pager
+sudo systemctl enable --now kinelum-relay
+sudo systemctl status kinelum-relay --no-pager
 ```
 
 查看启动日志：
 
 ```bash
-sudo journalctl -u olytheater-relay -n 50 --no-pager
+sudo journalctl -u kinelum-relay -n 50 --no-pager
 ```
 
 正常启动后日志中应出现类似：
 
 ```json
-{"level":"INFO","msg":"server starting","addr":"127.0.0.1:8787","environment":"production","data_dir":"/var/lib/olytheater-relay","disk_cache_enabled":true,"key_id_current":"v1","key_id_previous":""}
+{"level":"INFO","msg":"server starting","addr":"127.0.0.1:8787","environment":"production","data_dir":"/var/lib/kinelum-relay","disk_cache_enabled":true,"key_id_current":"v1","key_id_previous":""}
 ```
 
 日志为 JSON 行，输出到 stdout 并由 journald 收集；不会打印任何密钥或 `Authorization` 头。
@@ -148,14 +148,14 @@ sudo journalctl -u olytheater-relay -n 50 --no-pager
 
 ## 5. 配置项参考
 
-配置文件为 `/etc/olytheater-relay/env`（`KEY=VALUE` 格式，支持 `#` 注释与引号）。所有项均可被真实环境变量覆盖。
+配置文件为 `/etc/kinelum-relay/env`（`KEY=VALUE` 格式，支持 `#` 注释与引号）。所有项均可被真实环境变量覆盖。
 
 ### 5.1 基础
 
 | 变量 | 默认值 | 生产建议 | 说明 |
 | --- | --- | --- | --- |
 | `LISTEN_ADDR` | `:8787` | `127.0.0.1:8787` | 监听地址 |
-| `DATA_DIR` | `./data` | `/var/lib/olytheater-relay` | 缓存数据根目录，需在 systemd `ReadWritePaths` 内 |
+| `DATA_DIR` | `./data` | `/var/lib/kinelum-relay` | 缓存数据根目录，需在 systemd `ReadWritePaths` 内 |
 | `ENVIRONMENT` | `production` | `production` | 环境标识，仅写入启动日志 |
 
 ### 5.2 密钥与签名
@@ -164,7 +164,7 @@ sudo journalctl -u olytheater-relay -n 50 --no-pager
 | --- | --- | --- |
 | `TMDB_READ_ACCESS_TOKEN` | 必填 | TMDB API v3 Read Access Token |
 | `SIGNING_SECRET_CURRENT` | 必填 | 当前签名密钥（UTF-8 字节即 HMAC-SHA256 密钥） |
-| `SIGNING_KEY_ID_CURRENT` | `v1` | 当前密钥版本号，对应客户端 `X-Oly-Key-Id` |
+| `SIGNING_KEY_ID_CURRENT` | `v1` | 当前密钥版本号，对应客户端 `X-Kinelum-Key-Id` |
 | `SIGNING_SECRET_PREVIOUS` | 空 | 上一版本签名密钥（仅轮换期填写） |
 | `SIGNING_KEY_ID_PREVIOUS` | 空（填写 secret 时默认 `v0`） | 上一版本密钥版本号，不能与 current 相同 |
 | `IMG_TOKEN_SECRET` | 空 | 预留字段，当前版本图片复用请求签名，不使用票据 |
@@ -174,7 +174,7 @@ sudo journalctl -u olytheater-relay -n 50 --no-pager
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `RATE_LIMIT_API` | `120` | 每窗口 JSON API 请求上限（按 IP 与 `X-Oly-Client-Id` 双维度分别计数） |
+| `RATE_LIMIT_API` | `120` | 每窗口 JSON API 请求上限（按 IP 与 `X-Kinelum-Client-Id` 双维度分别计数） |
 | `RATE_LIMIT_IMG` | `300` | 每窗口图片请求上限 |
 | `RATE_LIMIT_WINDOW_SECONDS` | `60` | 限流窗口长度（秒） |
 | `MAX_URL_LENGTH` | `2048` | 超过则返回 `414 ERR_URL_TOO_LONG` |
@@ -203,7 +203,7 @@ sudo journalctl -u olytheater-relay -n 50 --no-pager
 | --- | --- | --- |
 | `IMDB_RATINGS_ENABLED` | `true` | 是否启用 IMDb 评分数据集加载与 `/v1/imdb/*` 路由 |
 | `IMDB_RATINGS_URL` | `https://datasets.imdbws.com/title.ratings.tsv.gz` | 数据集下载地址 |
-| `IMDB_RATINGS_FILE` | 空 | 设置后从本地文件加载（不联网），按刷新周期检查 mtime；需 `olytheater` 用户可读，建议放在 `/var/lib/olytheater-relay/` 或 `/opt/olytheater-relay/` 下 |
+| `IMDB_RATINGS_FILE` | 空 | 设置后从本地文件加载（不联网），按刷新周期检查 mtime；需 `kinelum` 用户可读，建议放在 `/var/lib/kinelum-relay/` 或 `/opt/kinelum-relay/` 下 |
 | `IMDB_RATINGS_REFRESH_HOURS` | `24` | 数据集刷新间隔（小时，正整数） |
 
 - 默认启用：启动后在后台下载并解析数据集（首次下载约 8.8 MB），写入 `DATA_DIR/imdb/title.ratings.tsv.gz`；解析后索引驻留内存（约 40 MB，刷新期间新旧索引短暂共存约 80 MB），不占用 JSON / 图片缓存配额。
@@ -229,10 +229,10 @@ relay.example.com {
 sudo systemctl reload caddy
 ```
 
-Caddy 会自动申请并续期 Let's Encrypt 证书，并自动添加 `X-Forwarded-For`。此时确认 `/etc/olytheater-relay/env` 中 `TRUST_PROXY=true`，然后重启服务：
+Caddy 会自动申请并续期 Let's Encrypt 证书，并自动添加 `X-Forwarded-For`。此时确认 `/etc/kinelum-relay/env` 中 `TRUST_PROXY=true`，然后重启服务：
 
 ```bash
-sudo systemctl restart olytheater-relay
+sudo systemctl restart kinelum-relay
 ```
 
 ### 6.2 Nginx
@@ -272,7 +272,7 @@ sudo certbot --nginx -d relay.example.com
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-同样需要 `TRUST_PROXY=true` 并重启 `olytheater-relay`。
+同样需要 `TRUST_PROXY=true` 并重启 `kinelum-relay`。
 
 > 若在 Cloudflare 代理之后使用，Cloudflare 会附带 `CF-Connecting-IP`，本服务在 `TRUST_PROXY=true` 时优先采用该头。
 
@@ -327,15 +327,15 @@ SIG=$(printf '%s' "$CANONICAL" | openssl dgst -sha256 -hmac "$SECRET" -binary \
   | openssl base64 -A | tr '+/' '-_' | tr -d '=')
 
 curl -s -D - \
-  -H "X-Oly-Key-Id: v1" \
-  -H "X-Oly-Timestamp: $TS" \
-  -H "X-Oly-Nonce: $NONCE" \
-  -H "X-Oly-Client-Id: $CLIENT_ID" \
-  -H "X-Oly-Signature: $SIG" \
+  -H "X-Kinelum-Key-Id: v1" \
+  -H "X-Kinelum-Timestamp: $TS" \
+  -H "X-Kinelum-Nonce: $NONCE" \
+  -H "X-Kinelum-Client-Id: $CLIENT_ID" \
+  -H "X-Kinelum-Signature: $SIG" \
   "$BASE/v1/tmdb/configuration"
 ```
 
-期望结果：`HTTP/2 200`，响应头 `X-Oly-Cache: MISS`（首次）或 `HIT-MEM` / `HIT-DISK`（再次），响应体为 TMDB configuration JSON。
+期望结果：`HTTP/2 200`，响应头 `X-Kinelum-Cache: MISS`（首次）或 `HIT-MEM` / `HIT-DISK`（再次），响应体为 TMDB configuration JSON。
 
 紧接着用相同命令再发一次：由于 `TS` 与 `NONCE` 每次重新生成，应正常返回；如果手工复用同一个 Nonce，则返回 `401 ERR_NONCE_REPLAYED`，说明防重放生效。
 
@@ -343,7 +343,7 @@ curl -s -D - \
 
 ```bash
 # 需要先用上一节方式对 /v1/img/w342/<文件名> 签名
-# 首次 X-Oly-Cache: MISS，第二次 HIT-DISK；Cache-Control: public, max-age=2592000, immutable
+# 首次 X-Kinelum-Cache: MISS，第二次 HIT-DISK；Cache-Control: public, max-age=2592000, immutable
 ```
 
 ---
@@ -354,13 +354,13 @@ curl -s -D - \
 
 ```bash
 # 实时日志
-sudo journalctl -u olytheater-relay -f
+sudo journalctl -u kinelum-relay -f
 
 # 最近 200 行
-sudo journalctl -u olytheater-relay -n 200 --no-pager
+sudo journalctl -u kinelum-relay -n 200 --no-pager
 
 # 按状态码过滤（JSON 行可用 grep）
-sudo journalctl -u olytheater-relay --since "1 hour ago" | grep '"status":401'
+sudo journalctl -u kinelum-relay --since "1 hour ago" | grep '"status":401'
 ```
 
 每条请求日志包含：`method`、`path`、`status`、`cache`、`duration_ms`、`request_id`。日志不包含 Query 内容、密钥或上游 Token。
@@ -368,7 +368,7 @@ sudo journalctl -u olytheater-relay --since "1 hour ago" | grep '"status":401'
 ### 8.2 缓存目录
 
 ```bash
-du -sh /var/lib/olytheater-relay/cache/json /var/lib/olytheater-relay/cache/images /var/lib/olytheater-relay/imdb
+du -sh /var/lib/kinelum-relay/cache/json /var/lib/kinelum-relay/cache/images /var/lib/kinelum-relay/imdb
 ```
 
 - 缓存均为可重建数据，超过上限会自动按 LRU 淘汰
@@ -376,21 +376,21 @@ du -sh /var/lib/olytheater-relay/cache/json /var/lib/olytheater-relay/cache/imag
 - 需要强制清空时先停服务再删除目录内容，避免与正在写入的文件冲突：
 
 ```bash
-sudo systemctl stop olytheater-relay
-sudo rm -rf /var/lib/olytheater-relay/cache/*
-sudo systemctl start olytheater-relay
+sudo systemctl stop kinelum-relay
+sudo rm -rf /var/lib/kinelum-relay/cache/*
+sudo systemctl start kinelum-relay
 ```
 
 ### 8.3 重启与停止
 
 ```bash
-sudo systemctl restart olytheater-relay   # 重启（磁盘缓存保留并自动恢复）
-sudo systemctl stop olytheater-relay      # 停止（SIGTERM，优雅关闭，等待在途请求最多 15 秒）
+sudo systemctl restart kinelum-relay   # 重启（磁盘缓存保留并自动恢复）
+sudo systemctl stop kinelum-relay      # 停止（SIGTERM，优雅关闭，等待在途请求最多 15 秒）
 ```
 
 ### 8.4 备份
 
-只需要备份 `/etc/olytheater-relay/env`（含密钥与配置）。缓存目录无需备份。
+只需要备份 `/etc/kinelum-relay/env`（含密钥与配置）。缓存目录无需备份。
 
 ---
 
@@ -401,25 +401,25 @@ sudo systemctl stop olytheater-relay      # 停止（SIGTERM，优雅关闭，�
 ```bash
 # 本地
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 make build
-scp bin/olytheater-relay user@server:/tmp/olytheater-relay.new
+scp bin/kinelum-relay user@server:/tmp/kinelum-relay.new
 
 # 服务器
-sudo systemctl stop olytheater-relay
-sudo cp /opt/olytheater-relay/olytheater-relay /opt/olytheater-relay/olytheater-relay.prev
-sudo install -m 755 /tmp/olytheater-relay.new /opt/olytheater-relay/olytheater-relay
-sudo systemctl start olytheater-relay
-sudo systemctl status olytheater-relay --no-pager
+sudo systemctl stop kinelum-relay
+sudo cp /opt/kinelum-relay/kinelum-relay /opt/kinelum-relay/kinelum-relay.prev
+sudo install -m 755 /tmp/kinelum-relay.new /opt/kinelum-relay/kinelum-relay
+sudo systemctl start kinelum-relay
+sudo systemctl status kinelum-relay --no-pager
 curl -s http://127.0.0.1:8787/health
 ```
 
-> 新增 IMDb 评分功能后升级：无数据库/缓存结构迁移，无需新增必填环境变量，替换二进制并重启即可。首次启动会在后台下载 IMDb 数据集，完成前 `/v1/imdb/*` 返回 `503 ERR_IMDB_UNAVAILABLE`；就绪后可观察 `/health` 的 `imdb.ready` 为 `true`，日志出现 `imdb ratings loaded` / `imdb ratings updated`。旧版 `/etc/olytheater-relay/env` 可直接沿用（新配置项见第 5.6 节）。
+> 新增 IMDb 评分功能后升级：无数据库/缓存结构迁移，无需新增必填环境变量，替换二进制并重启即可。首次启动会在后台下载 IMDb 数据集，完成前 `/v1/imdb/*` 返回 `503 ERR_IMDB_UNAVAILABLE`；就绪后可观察 `/health` 的 `imdb.ready` 为 `true`，日志出现 `imdb ratings loaded` / `imdb ratings updated`。旧版 `/etc/kinelum-relay/env` 可直接沿用（新配置项见第 5.6 节）。
 
 ### 9.2 回滚
 
 ```bash
-sudo systemctl stop olytheater-relay
-sudo cp /opt/olytheater-relay/olytheater-relay.prev /opt/olytheater-relay/olytheater-relay
-sudo systemctl start olytheater-relay
+sudo systemctl stop kinelum-relay
+sudo cp /opt/kinelum-relay/kinelum-relay.prev /opt/kinelum-relay/kinelum-relay
+sudo systemctl start kinelum-relay
 ```
 
 ---
@@ -429,7 +429,7 @@ sudo systemctl start olytheater-relay
 当需要更换客户端共享密钥（例如 App 大版本升级）时，利用 `SIGNING_SECRET_PREVIOUS` 实现无缝过渡：
 
 1. 生成新密钥：`openssl rand -base64 48`
-2. 编辑 `/etc/olytheater-relay/env`：
+2. 编辑 `/etc/kinelum-relay/env`：
 
    ```dotenv
    SIGNING_KEY_ID_CURRENT=v2
@@ -438,7 +438,7 @@ sudo systemctl start olytheater-relay
    SIGNING_SECRET_PREVIOUS="<旧密钥>"
    ```
 
-3. 重启：`sudo systemctl restart olytheater-relay`。此时 `v1`（旧 App）与 `v2`（新 App）请求均可用。
+3. 重启：`sudo systemctl restart kinelum-relay`。此时 `v1`（旧 App）与 `v2`（新 App）请求均可用。
 4. 等旧版本 App 完成下线后，清空 `SIGNING_KEY_ID_PREVIOUS` 与 `SIGNING_SECRET_PREVIOUS`，再次重启，旧密钥即彻底失效。
 
 注意：`SIGNING_KEY_ID_PREVIOUS` 不能与 `SIGNING_KEY_ID_CURRENT` 相同，否则服务拒绝启动。
@@ -449,26 +449,26 @@ sudo systemctl start olytheater-relay
 
 | 现象 | 排查方向 |
 | --- | --- |
-| 服务启动失败，日志提示 `TMDB_READ_ACCESS_TOKEN is required` / `SIGNING_SECRET_CURRENT is required` | `/etc/olytheater-relay/env` 缺少必填项；确认 systemd 中 `EnvironmentFile` 路径正确、文件可读 |
-| 日志提示 `permission denied` 且与缓存目录相关 | `/var/lib/olytheater-relay` 属主不是 `olytheater`；或修改了 `DATA_DIR` 但未同步更新 unit 的 `ReadWritePaths` |
+| 服务启动失败，日志提示 `TMDB_READ_ACCESS_TOKEN is required` / `SIGNING_SECRET_CURRENT is required` | `/etc/kinelum-relay/env` 缺少必填项；确认 systemd 中 `EnvironmentFile` 路径正确、文件可读 |
+| 日志提示 `permission denied` 且与缓存目录相关 | `/var/lib/kinelum-relay` 属主不是 `kinelum`；或修改了 `DATA_DIR` 但未同步更新 unit 的 `ReadWritePaths` |
 | 启动即退出，提示 `address already in use` | 端口被占用：`sudo ss -ltnp | grep 8787` |
-| 访问返回 502 | 服务未运行或反向代理端口不一致：`systemctl status olytheater-relay`、`curl http://127.0.0.1:8787/health` |
-| 所有 API 返回 `401 ERR_INVALID_SIGNATURE` | 客户端密钥与 `SIGNING_SECRET_CURRENT` 不一致；或 `X-Oly-Key-Id` 与 `SIGNING_KEY_ID_CURRENT` 不一致 |
+| 访问返回 502 | 服务未运行或反向代理端口不一致：`systemctl status kinelum-relay`、`curl http://127.0.0.1:8787/health` |
+| 所有 API 返回 `401 ERR_INVALID_SIGNATURE` | 客户端密钥与 `SIGNING_SECRET_CURRENT` 不一致；或 `X-Kinelum-Key-Id` 与 `SIGNING_KEY_ID_CURRENT` 不一致 |
 | 偶发 `401 ERR_TIMESTAMP_EXPIRED` | 客户端系统时间偏差超过 ±60 秒；客户端会读取 `serverTime` 自动校准并重试一次。服务器自身时钟也建议启用 NTP：`timedatectl set-ntp true` |
 | 大量 `429 ERR_RATE_LIMITED` | 触发 IP/ClientId 限流或上游 TMDB 429。检查是否有异常重放；必要时调高 `RATE_LIMIT_API` / `RATE_LIMIT_IMG`，并确认 `TRUST_PROXY=true` 时反向代理确实传了 `X-Forwarded-For` |
 | 大量 `502 / 504 ERR_UPSTREAM_UNAVAILABLE` | 服务器无法访问 `api.themoviedb.org` / `image.tmdb.org`。在服务器上测试：`curl -sI https://api.themoviedb.org/3/configuration`；必要时配置服务器出站网络 |
 | `/v1/imdb/*` 返回 `503 ERR_IMDB_UNAVAILABLE` | IMDb 数据集尚未下载/解析完成或功能关闭。检查 `/health` 的 `imdb.ready` 与 `journalctl` 中的 `imdb ratings refresh failed`；确认服务器可访问 `https://datasets.imdbws.com/title.ratings.tsv.gz`（`curl -sI`）；无法出网时设置 `IMDB_RATINGS_ENABLED=false` 或 `IMDB_RATINGS_FILE` 指向本地文件 |
-| 日志提示 `dataset contains no ratings`、`downloaded dataset contains no ratings` 或 `imdb ratings refresh failed` | 本地文件/下载内容不是有效 TSV（或为空）。删除 `/var/lib/olytheater-relay/imdb/title.ratings.tsv.gz` 后重启重新下载；本地文件模式请检查文件格式与 `olytheater` 用户读权限 |
+| 日志提示 `dataset contains no ratings`、`downloaded dataset contains no ratings` 或 `imdb ratings refresh failed` | 本地文件/下载内容不是有效 TSV（或为空）。删除 `/var/lib/kinelum-relay/imdb/title.ratings.tsv.gz` 后重启重新下载；本地文件模式请检查文件格式与 `kinelum` 用户读权限 |
 | 门户页正常但 API 返回 `403 ERR_PATH_NOT_ALLOWED` | 请求了未在白名单内的路径、非法 ID 或非白名单图片尺寸（如 `original`） |
-| 磁盘持续增长 | 检查 `du -sh /var/lib/olytheater-relay/cache/*`，按需调低 `IMAGE_CACHE_MAX_BYTES` / `DISK_JSON_CACHE_MAX_BYTES` 后重启 |
+| 磁盘持续增长 | 检查 `du -sh /var/lib/kinelum-relay/cache/*`，按需调低 `IMAGE_CACHE_MAX_BYTES` / `DISK_JSON_CACHE_MAX_BYTES` 后重启 |
 
-查看某次请求的完整上下文时，用响应头 `X-Oly-Request-Id` 在日志中搜索即可（若经过 Cloudflare，该值取 `CF-Ray`）。
+查看某次请求的完整上下文时，用响应头 `X-Kinelum-Request-Id` 在日志中搜索即可（若经过 Cloudflare，该值取 `CF-Ray`）。
 
 ---
 
 ## 12. 安全清单
 
-- [ ] `/etc/olytheater-relay/env` 权限为 `600`，未提交到 Git
+- [ ] `/etc/kinelum-relay/env` 权限为 `600`，未提交到 Git
 - [ ] `LISTEN_ADDR=127.0.0.1:8787`，安全组/防火墙只放行 22/80/443
 - [ ] 已启用 HTTPS，App 使用 `https://` 域名
 - [ ] `TRUST_PROXY=true` 仅在确实位于可信反向代理之后时开启
@@ -481,11 +481,11 @@ sudo systemctl start olytheater-relay
 ## 13. 卸载
 
 ```bash
-sudo systemctl disable --now olytheater-relay
-sudo rm -f /etc/systemd/system/olytheater-relay.service
+sudo systemctl disable --now kinelum-relay
+sudo rm -f /etc/systemd/system/kinelum-relay.service
 sudo systemctl daemon-reload
-sudo rm -rf /opt/olytheater-relay /etc/olytheater-relay /var/lib/olytheater-relay
-sudo userdel olytheater
+sudo rm -rf /opt/kinelum-relay /etc/kinelum-relay /var/lib/kinelum-relay
+sudo userdel kinelum
 ```
 
 如配置了反向代理，同时删除对应的 Caddyfile / Nginx server 配置并重载。

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"olytheaterrelay/internal/canonical"
+	"kinelumrelay/internal/canonical"
 )
 
 var (

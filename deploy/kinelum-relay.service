@@ -1,16 +1,16 @@
 [Unit]
-Description=OlyTheaterRelay - TMDB read-only relay for OlyTheater
-Documentation=https://github.com/your-org/OlyTheaterRelay
+Description=KinelumRelay - TMDB read-only relay for Kinelum
+Documentation=https://github.com/your-org/KinelumRelay
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=olytheater
-Group=olytheater
-WorkingDirectory=/opt/olytheater-relay
-EnvironmentFile=/etc/olytheater-relay/env
-ExecStart=/opt/olytheater-relay/olytheater-relay
+User=kinelum
+Group=kinelum
+WorkingDirectory=/opt/kinelum-relay
+EnvironmentFile=/etc/kinelum-relay/env
+ExecStart=/opt/kinelum-relay/kinelum-relay
 Restart=on-failure
 RestartSec=3
 
@@ -24,7 +24,7 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
-ReadWritePaths=/var/lib/olytheater-relay
+ReadWritePaths=/var/lib/kinelum-relay
 LimitNOFILE=65536
 
 [Install]

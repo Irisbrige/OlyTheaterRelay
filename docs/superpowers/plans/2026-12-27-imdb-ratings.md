@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 通过 IMDb 官方 `title.ratings.tsv.gz` 数据集为 OlyTheaterRelay 增加单条与批量 IMDb 评分查询能力。
+**Goal:** 通过 IMDb 官方 `title.ratings.tsv.gz` 数据集为 KinelumRelay 增加单条与批量 IMDb 评分查询能力。
 
 **Architecture:** 新增 `internal/imdb` 包：进程内下载/解析 gzip TSV 为紧凑有序内存索引，按刷新周期原子替换快照，失败保留旧快照；`internal/canonical` 新增 `/v1/imdb/*` 白名单与批量 ID 校验；`internal/httpapi` 将新路由接入现有白名单→限流→鉴权（含 Nonce）管线。
 
@@ -1193,7 +1193,7 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>"
 	"os"
 	"path/filepath"
 
-	"olytheaterrelay/internal/imdb"
+	"kinelumrelay/internal/imdb"
 ```
 
 2. `envOptions` 加入字段：
@@ -1246,8 +1246,8 @@ func TestIMDBRatingsSingleAndBatch(t *testing.T) {
 	}, envOptions{imdb: newIMDBManager(t)})
 
 	w := env.get("/v1/imdb/ratings/tt0111161")
-	if w.Code != 200 || w.Header().Get("X-Oly-Cache") != relay.CacheHitMem {
-		t.Fatalf("single hit: %d cache=%s body=%s", w.Code, w.Header().Get("X-Oly-Cache"), w.Body.String())
+	if w.Code != 200 || w.Header().Get("X-Kinelum-Cache") != relay.CacheHitMem {
+		t.Fatalf("single hit: %d cache=%s body=%s", w.Code, w.Header().Get("X-Kinelum-Cache"), w.Body.String())
 	}
 	var single struct {
 		ID            string  `json:"id"`
@@ -1262,13 +1262,13 @@ func TestIMDBRatingsSingleAndBatch(t *testing.T) {
 	}
 
 	w = env.get("/v1/imdb/ratings/tt9999999")
-	if w.Code != 404 || decodeError(t, w).Error.Code != CodeNotFound || w.Header().Get("X-Oly-Cache") != relay.CacheHitMem {
-		t.Fatalf("single miss: %d cache=%s body=%s", w.Code, w.Header().Get("X-Oly-Cache"), w.Body.String())
+	if w.Code != 404 || decodeError(t, w).Error.Code != CodeNotFound || w.Header().Get("X-Kinelum-Cache") != relay.CacheHitMem {
+		t.Fatalf("single miss: %d cache=%s body=%s", w.Code, w.Header().Get("X-Kinelum-Cache"), w.Body.String())
 	}
 
 	w = env.get("/v1/imdb/ratings?ids=tt0111161,tt0068646,tt9999999")
-	if w.Code != 200 || w.Header().Get("X-Oly-Cache") != relay.CacheHitMem {
-		t.Fatalf("batch: %d cache=%s body=%s", w.Code, w.Header().Get("X-Oly-Cache"), w.Body.String())
+	if w.Code != 200 || w.Header().Get("X-Kinelum-Cache") != relay.CacheHitMem {
+		t.Fatalf("batch: %d cache=%s body=%s", w.Code, w.Header().Get("X-Kinelum-Cache"), w.Body.String())
 	}
 	var batch struct {
 		Ratings map[string]struct {
@@ -1395,7 +1395,7 @@ Expected: FAIL，编译错误 `undefined: CodeIMDBUnavailable` / `opt.imdb undef
 1. import 加入：
 
 ```go
-	"olytheaterrelay/internal/imdb"
+	"kinelumrelay/internal/imdb"
 ```
 
 2. 错误码常量加入：
@@ -1558,7 +1558,7 @@ func (s *Server) serveIMDB(w http.ResponseWriter, r *http.Request, route canonic
 	if !route.Batch {
 		rating, ok := s.cfg.IMDB.Lookup(route.Tconst)
 		if !ok {
-			w.Header().Set("X-Oly-Cache", relay.CacheHitMem)
+			w.Header().Set("X-Kinelum-Cache", relay.CacheHitMem)
 			s.writeError(w, http.StatusNotFound, CodeNotFound, "IMDb rating not found", 0)
 			return
 		}
@@ -1606,7 +1606,7 @@ func (s *Server) serveIMDB(w http.ResponseWriter, r *http.Request, route canonic
 
 func (s *Server) writeIMDBJSON(w http.ResponseWriter, body []byte) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("X-Oly-Cache", relay.CacheHitMem)
+	w.Header().Set("X-Kinelum-Cache", relay.CacheHitMem)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }
@@ -1642,7 +1642,7 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>"
 
 - [ ] **Step 1: 修改 `cmd/relay/main.go`**
 
-1. import 加入 `"sync"` 与 `"olytheaterrelay/internal/imdb"`。
+1. import 加入 `"sync"` 与 `"kinelumrelay/internal/imdb"`。
 
 2. 在 `relaySvc := relay.New(...)` 之后加入：
 

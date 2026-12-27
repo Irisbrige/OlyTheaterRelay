@@ -1,11 +1,11 @@
-# OlyTheaterRelay
+# KinelumRelay
 
-面向 `OlyTheater`（Swift 6 / Apple 平台）的 TMDB 只读中转服务。用 Go 实现，**单二进制、零第三方依赖**，部署在自己的服务器上。
+面向 `Kinelum`（Swift 6 / Apple 平台）的 TMDB 只读中转服务。用 Go 实现，**单二进制、零第三方依赖**，部署在自己的服务器上。
 
 - 严格防重放：时间窗（±60s）+ HMAC-SHA256 常量时间验签（主/备双密钥）+ 一次性 Nonce 去重
 - 高命中缓存：内存 LRU + 本地磁盘 JSON 缓存，分级 TTL、SWR 后台刷新、singleflight 回源合并、Stale-If-Error 降级、404 负缓存
 - 图片加速：尺寸白名单（禁止 `original`）、本地磁盘缓存、条件请求（ETag / 304）、流式回源
-- 限流：IP 与 `X-Oly-Client-Id` 双维度
+- 限流：IP 与 `X-Kinelum-Client-Id` 双维度
 - 服务门户：`GET /` 内嵌接入文档页（实时 `/health` 状态、签名协议、路由与错误码），无需任何前端构建步骤
 
 协议细节见 [`docs/TECHNICAL_DESIGN.md`](docs/TECHNICAL_DESIGN.md) 与 [`docs/CLIENT_INTEGRATION.md`](docs/CLIENT_INTEGRATION.md)；完整接口参考见 [`docs/API.md`](docs/API.md)。
@@ -27,7 +27,7 @@ cp .env.example .env
 make run
 ```
 
-其他常用命令：`make test`、`make test-race`、`make vet`、`make check`、`make clean`、`make help`。也可直接用 `go build -trimpath -ldflags="-s -w" -o bin/olytheater-relay ./cmd/relay` 构建。
+其他常用命令：`make test`、`make test-race`、`make vet`、`make check`、`make clean`、`make help`。也可直接用 `go build -trimpath -ldflags="-s -w" -o bin/kinelum-relay ./cmd/relay` 构建。
 
 启动后：
 
@@ -75,23 +75,23 @@ make run
 ```bash
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 make build
 
-sudo useradd --system --home /opt/olytheater-relay --shell /usr/sbin/nologin olytheater
-sudo mkdir -p /opt/olytheater-relay /etc/olytheater-relay /var/lib/olytheater-relay
-sudo cp bin/olytheater-relay /opt/olytheater-relay/
-sudo cp .env.example /etc/olytheater-relay/env
-sudo chmod 600 /etc/olytheater-relay/env
-sudo chown -R olytheater:olytheater /var/lib/olytheater-relay /etc/olytheater-relay
+sudo useradd --system --home /opt/kinelum-relay --shell /usr/sbin/nologin kinelum
+sudo mkdir -p /opt/kinelum-relay /etc/kinelum-relay /var/lib/kinelum-relay
+sudo cp bin/kinelum-relay /opt/kinelum-relay/
+sudo cp .env.example /etc/kinelum-relay/env
+sudo chmod 600 /etc/kinelum-relay/env
+sudo chown -R kinelum:kinelum /var/lib/kinelum-relay /etc/kinelum-relay
 
-sudo cp deploy/olytheater-relay.service /etc/systemd/system/
+sudo cp deploy/kinelum-relay.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now olytheater-relay
-sudo journalctl -u olytheater-relay -f
+sudo systemctl enable --now kinelum-relay
+sudo journalctl -u kinelum-relay -f
 ```
 
-`/etc/olytheater-relay/env` 中建议至少调整：
+`/etc/kinelum-relay/env` 中建议至少调整：
 
 ```dotenv
-DATA_DIR=/var/lib/olytheater-relay
+DATA_DIR=/var/lib/kinelum-relay
 LISTEN_ADDR=127.0.0.1:8787
 ```
 
@@ -119,7 +119,7 @@ location / {
 - 健康检查：`/health`（无需签名）
 - 门户页：`/`
 
-诊断响应头：`X-Oly-Cache`（`HIT-MEM` / `HIT-DISK` / `STALE` / `MISS` / `BYPASS`）、`X-Oly-Server-Time`、`X-Oly-Request-Id`。
+诊断响应头：`X-Kinelum-Cache`（`HIT-MEM` / `HIT-DISK` / `STALE` / `MISS` / `BYPASS`）、`X-Kinelum-Server-Time`、`X-Kinelum-Request-Id`。
 
 ## 测试
 

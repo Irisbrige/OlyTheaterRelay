@@ -17,14 +17,14 @@ import (
 	"testing"
 	"time"
 
-	"olytheaterrelay/internal/auth"
-	"olytheaterrelay/internal/cache"
-	"olytheaterrelay/internal/canonical"
-	"olytheaterrelay/internal/imagecache"
-	"olytheaterrelay/internal/imdb"
-	"olytheaterrelay/internal/ratelimit"
-	"olytheaterrelay/internal/relay"
-	"olytheaterrelay/internal/upstream"
+	"kinelumrelay/internal/auth"
+	"kinelumrelay/internal/cache"
+	"kinelumrelay/internal/canonical"
+	"kinelumrelay/internal/imagecache"
+	"kinelumrelay/internal/imdb"
+	"kinelumrelay/internal/ratelimit"
+	"kinelumrelay/internal/relay"
+	"kinelumrelay/internal/upstream"
 )
 
 var (
@@ -167,15 +167,15 @@ func TestHealthPortalAndAssets(t *testing.T) {
 	if h["status"] != "ok" || int64(h["ts"].(float64)) != env.now.Unix() {
 		t.Fatalf("unexpected health body: %v", h)
 	}
-	if w.Header().Get("X-Oly-Server-Time") != strconv.FormatInt(env.now.Unix(), 10) {
+	if w.Header().Get("X-Kinelum-Server-Time") != strconv.FormatInt(env.now.Unix(), 10) {
 		t.Fatalf("missing server time header: %v", w.Header())
 	}
-	if w.Header().Get("X-Oly-Request-Id") == "" || w.Header().Get("X-Oly-Cache") != relay.CacheBypass {
+	if w.Header().Get("X-Kinelum-Request-Id") == "" || w.Header().Get("X-Kinelum-Cache") != relay.CacheBypass {
 		t.Fatalf("missing diagnostic headers: %v", w.Header())
 	}
 
 	w = env.get("/")
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "OlyTheaterRelay") ||
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "KinelumRelay") ||
 		!strings.Contains(w.Body.String(), "This product uses the TMDB API") {
 		t.Fatalf("portal response invalid: code=%d", w.Code)
 	}
@@ -253,8 +253,8 @@ func TestAuthErrors(t *testing.T) {
 	if w.Code != 401 || e.Error.Code != auth.CodeTimestampExpired || e.Error.ServerTime != env.now.Unix() {
 		t.Fatalf("expired timestamp: %d %+v", w.Code, e)
 	}
-	if w.Header().Get("X-Oly-Server-Time") != strconv.FormatInt(env.now.Unix(), 10) {
-		t.Fatal("missing X-Oly-Server-Time on auth error")
+	if w.Header().Get("X-Kinelum-Server-Time") != strconv.FormatInt(env.now.Unix(), 10) {
+		t.Fatal("missing X-Kinelum-Server-Time on auth error")
 	}
 
 	// Replay: same nonce twice.
@@ -289,8 +289,8 @@ func TestTMDBCacheHitAndLanguageBucketing(t *testing.T) {
 	}, envOptions{})
 
 	w := env.get("/v1/tmdb/movie/693134?language=zh-Hans-CN&append_to_response=videos,credits&_=rand")
-	if w.Code != 200 || w.Header().Get("X-Oly-Cache") != relay.CacheMiss {
-		t.Fatalf("first request: %d %s cache=%s", w.Code, w.Body.String(), w.Header().Get("X-Oly-Cache"))
+	if w.Code != 200 || w.Header().Get("X-Kinelum-Cache") != relay.CacheMiss {
+		t.Fatalf("first request: %d %s cache=%s", w.Code, w.Body.String(), w.Header().Get("X-Kinelum-Cache"))
 	}
 	if gotPath != "/movie/693134" || gotAuth != "Bearer test-token" {
 		t.Fatalf("upstream path=%q auth=%q", gotPath, gotAuth)
@@ -304,8 +304,8 @@ func TestTMDBCacheHitAndLanguageBucketing(t *testing.T) {
 
 	// Different language variant, parameter order and random param -> same cache key.
 	w = env.get("/v1/tmdb/movie/693134?language=zh-CN&append_to_response=credits,videos&_=other")
-	if w.Code != 200 || w.Header().Get("X-Oly-Cache") != relay.CacheHitMem {
-		t.Fatalf("second request should hit cache: %d cache=%s", w.Code, w.Header().Get("X-Oly-Cache"))
+	if w.Code != 200 || w.Header().Get("X-Kinelum-Cache") != relay.CacheHitMem {
+		t.Fatalf("second request should hit cache: %d cache=%s", w.Code, w.Header().Get("X-Kinelum-Cache"))
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("upstream calls = %d, want 1", calls.Load())
@@ -329,8 +329,8 @@ func TestPersonDetailsAndCombinedCredits(t *testing.T) {
 
 	// Person detail with combined_credits.
 	w := env.get("/v1/tmdb/person/17419?language=zh-CN&append_to_response=combined_credits")
-	if w.Code != 200 || w.Header().Get("X-Oly-Cache") != relay.CacheMiss {
-		t.Fatalf("person 17419 failed: %d cache=%s body=%s", w.Code, w.Header().Get("X-Oly-Cache"), w.Body.String())
+	if w.Code != 200 || w.Header().Get("X-Kinelum-Cache") != relay.CacheMiss {
+		t.Fatalf("person 17419 failed: %d cache=%s body=%s", w.Code, w.Header().Get("X-Kinelum-Cache"), w.Body.String())
 	}
 	if lastPath != "/person/17419" || lastQuery != "append_to_response=combined_credits&language=zh-CN" {
 		t.Fatalf("upstream got path=%q query=%q", lastPath, lastQuery)
@@ -338,22 +338,22 @@ func TestPersonDetailsAndCombinedCredits(t *testing.T) {
 
 	// Person detail with credits,combined_credits -> normalized & cached across order variations.
 	w = env.get("/v1/tmdb/person/525?language=zh-CN&append_to_response=credits,combined_credits")
-	if w.Code != 200 || w.Header().Get("X-Oly-Cache") != relay.CacheMiss {
-		t.Fatalf("person 525 failed: %d cache=%s body=%s", w.Code, w.Header().Get("X-Oly-Cache"), w.Body.String())
+	if w.Code != 200 || w.Header().Get("X-Kinelum-Cache") != relay.CacheMiss {
+		t.Fatalf("person 525 failed: %d cache=%s body=%s", w.Code, w.Header().Get("X-Kinelum-Cache"), w.Body.String())
 	}
 	if lastPath != "/person/525" || lastQuery != "append_to_response=combined_credits%2Ccredits&language=zh-CN" {
 		t.Fatalf("upstream got path=%q query=%q", lastPath, lastQuery)
 	}
 
 	w = env.get("/v1/tmdb/person/525?append_to_response=combined_credits,credits,combined_credits&language=zh-Hans-CN")
-	if w.Code != 200 || w.Header().Get("X-Oly-Cache") != relay.CacheHitMem {
-		t.Fatalf("person 525 second request should hit cache: %d cache=%s", w.Code, w.Header().Get("X-Oly-Cache"))
+	if w.Code != 200 || w.Header().Get("X-Kinelum-Cache") != relay.CacheHitMem {
+		t.Fatalf("person 525 second request should hit cache: %d cache=%s", w.Code, w.Header().Get("X-Kinelum-Cache"))
 	}
 
 	// Dedicated /person/{id}/combined_credits route.
 	w = env.get("/v1/tmdb/person/17419/combined_credits?language=zh-CN")
-	if w.Code != 200 || w.Header().Get("X-Oly-Cache") != relay.CacheMiss {
-		t.Fatalf("person combined_credits failed: %d cache=%s body=%s", w.Code, w.Header().Get("X-Oly-Cache"), w.Body.String())
+	if w.Code != 200 || w.Header().Get("X-Kinelum-Cache") != relay.CacheMiss {
+		t.Fatalf("person combined_credits failed: %d cache=%s body=%s", w.Code, w.Header().Get("X-Kinelum-Cache"), w.Body.String())
 	}
 	if lastPath != "/person/17419/combined_credits" || lastQuery != "language=zh-CN" {
 		t.Fatalf("upstream got path=%q query=%q", lastPath, lastQuery)
@@ -363,8 +363,8 @@ func TestPersonDetailsAndCombinedCredits(t *testing.T) {
 	}
 
 	w = env.get("/v1/tmdb/person/17419/combined_credits?language=zh-Hans")
-	if w.Code != 200 || w.Header().Get("X-Oly-Cache") != relay.CacheHitMem {
-		t.Fatalf("person combined_credits second request should hit cache: %d cache=%s", w.Code, w.Header().Get("X-Oly-Cache"))
+	if w.Code != 200 || w.Header().Get("X-Kinelum-Cache") != relay.CacheHitMem {
+		t.Fatalf("person combined_credits second request should hit cache: %d cache=%s", w.Code, w.Header().Get("X-Kinelum-Cache"))
 	}
 	if calls.Load() != 3 {
 		t.Fatalf("upstream calls = %d, want 3", calls.Load())
@@ -391,15 +391,15 @@ func TestTMDBErrorsAndNegativeCache(t *testing.T) {
 	}, envOptions{})
 
 	w := env.get("/v1/tmdb/movie/999")
-	if w.Code != 404 || w.Header().Get("X-Oly-Cache") != relay.CacheMiss {
-		t.Fatalf("404 miss: %d cache=%s", w.Code, w.Header().Get("X-Oly-Cache"))
+	if w.Code != 404 || w.Header().Get("X-Kinelum-Cache") != relay.CacheMiss {
+		t.Fatalf("404 miss: %d cache=%s", w.Code, w.Header().Get("X-Kinelum-Cache"))
 	}
 	if e := decodeError(t, w); e.Error.Code != CodeNotFound {
 		t.Fatalf("expected ERR_NOT_FOUND, got %+v", e)
 	}
 	w = env.get("/v1/tmdb/movie/999")
-	if w.Code != 404 || w.Header().Get("X-Oly-Cache") != relay.CacheHitMem || calls.Load() != 1 {
-		t.Fatalf("negative cache: %d cache=%s calls=%d", w.Code, w.Header().Get("X-Oly-Cache"), calls.Load())
+	if w.Code != 404 || w.Header().Get("X-Kinelum-Cache") != relay.CacheHitMem || calls.Load() != 1 {
+		t.Fatalf("negative cache: %d cache=%s calls=%d", w.Code, w.Header().Get("X-Kinelum-Cache"), calls.Load())
 	}
 
 	// Upstream 429 -> 429 ERR_RATE_LIMITED + Retry-After.
@@ -454,8 +454,8 @@ func TestImageProxyCacheAndConditional(t *testing.T) {
 	}, envOptions{})
 
 	w := env.get("/v1/img/w342/abcdefghij1234.jpg")
-	if w.Code != 200 || w.Header().Get("X-Oly-Cache") != relay.CacheMiss {
-		t.Fatalf("image miss: %d cache=%s", w.Code, w.Header().Get("X-Oly-Cache"))
+	if w.Code != 200 || w.Header().Get("X-Kinelum-Cache") != relay.CacheMiss {
+		t.Fatalf("image miss: %d cache=%s", w.Code, w.Header().Get("X-Kinelum-Cache"))
 	}
 	if w.Body.String() != string(imgBytes) {
 		t.Fatalf("image body mismatch: %q", w.Body.String())
@@ -472,8 +472,8 @@ func TestImageProxyCacheAndConditional(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/v1/img/w342/abcdefghij1234.jpg", nil)
 	env.sign(r, *env.now, nextNonce())
 	w = env.do(r)
-	if w.Code != 200 || w.Header().Get("X-Oly-Cache") != relay.CacheHitDisk || calls.Load() != 1 {
-		t.Fatalf("image hit: %d cache=%s calls=%d", w.Code, w.Header().Get("X-Oly-Cache"), calls.Load())
+	if w.Code != 200 || w.Header().Get("X-Kinelum-Cache") != relay.CacheHitDisk || calls.Load() != 1 {
+		t.Fatalf("image hit: %d cache=%s calls=%d", w.Code, w.Header().Get("X-Kinelum-Cache"), calls.Load())
 	}
 
 	// Conditional request returns 304.
@@ -527,8 +527,8 @@ func TestIMDBRatingsSingleAndBatch(t *testing.T) {
 	}, envOptions{imdb: newIMDBManager(t)})
 
 	w := env.get("/v1/imdb/ratings/tt0111161")
-	if w.Code != 200 || w.Header().Get("X-Oly-Cache") != relay.CacheHitMem {
-		t.Fatalf("single hit: %d cache=%s body=%s", w.Code, w.Header().Get("X-Oly-Cache"), w.Body.String())
+	if w.Code != 200 || w.Header().Get("X-Kinelum-Cache") != relay.CacheHitMem {
+		t.Fatalf("single hit: %d cache=%s body=%s", w.Code, w.Header().Get("X-Kinelum-Cache"), w.Body.String())
 	}
 	var single struct {
 		ID            string  `json:"id"`
@@ -543,13 +543,13 @@ func TestIMDBRatingsSingleAndBatch(t *testing.T) {
 	}
 
 	w = env.get("/v1/imdb/ratings/tt9999999")
-	if w.Code != 404 || decodeError(t, w).Error.Code != CodeNotFound || w.Header().Get("X-Oly-Cache") != relay.CacheHitMem {
-		t.Fatalf("single miss: %d cache=%s body=%s", w.Code, w.Header().Get("X-Oly-Cache"), w.Body.String())
+	if w.Code != 404 || decodeError(t, w).Error.Code != CodeNotFound || w.Header().Get("X-Kinelum-Cache") != relay.CacheHitMem {
+		t.Fatalf("single miss: %d cache=%s body=%s", w.Code, w.Header().Get("X-Kinelum-Cache"), w.Body.String())
 	}
 
 	w = env.get("/v1/imdb/ratings?ids=tt0111161,tt0068646,tt9999999")
-	if w.Code != 200 || w.Header().Get("X-Oly-Cache") != relay.CacheHitMem {
-		t.Fatalf("batch: %d cache=%s body=%s", w.Code, w.Header().Get("X-Oly-Cache"), w.Body.String())
+	if w.Code != 200 || w.Header().Get("X-Kinelum-Cache") != relay.CacheHitMem {
+		t.Fatalf("batch: %d cache=%s body=%s", w.Code, w.Header().Get("X-Kinelum-Cache"), w.Body.String())
 	}
 	var batch struct {
 		Ratings map[string]struct {
