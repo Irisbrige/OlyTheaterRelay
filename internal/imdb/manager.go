@@ -123,6 +123,9 @@ func (m *Manager) reloadLocalLocked() error {
 	if err != nil {
 		return err
 	}
+	if ds.Len() == 0 {
+		return fmt.Errorf("imdb: local dataset %s contains no ratings", m.cfg.LocalFile)
+	}
 	m.localMtime = info.ModTime()
 	m.swap(ds)
 	m.log.Info("imdb ratings reloaded", "path", m.cfg.LocalFile, "titles", ds.Len(), "skipped", stats.Skipped)
@@ -179,6 +182,9 @@ func (m *Manager) downloadLocked(ctx context.Context) error {
 	ds, stats, err := parseFile(tmpName)
 	if err != nil {
 		return err
+	}
+	if ds.Len() == 0 {
+		return fmt.Errorf("imdb: downloaded dataset contains no ratings")
 	}
 	if err := os.Rename(tmpName, m.cfg.DiskPath); err != nil {
 		return err

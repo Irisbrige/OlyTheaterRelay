@@ -228,3 +228,70 @@ func TestNilManagerSafe(t *testing.T) {
 		t.Fatalf("nil manager stats = %d, %d", titles, updatedAt)
 	}
 }
+
+func TestManagerRejectsEmptyDownload(t *testing.T) {
+	var body atomic.Value
+	body.Store(gzipBytes(t, []byte(sampleTSV)))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body.Load().([]byte))
+	}))
+	defer srv.Close()
+
+	diskPath := filepath.Join(t.TempDir(), "imdb", "title.ratings.tsv.gz")
+	m := New(Config{URL: srv.URL, DiskPath: diskPath})
+	if err := m.Refresh(context.Background()); err != nil {
+		t.Fatalf("initial refresh: %v", err)
+	}
+	before, err := os.ReadFile(diskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body.Store([]byte("<html>maintenance</html>\n"))
+	if err := m.Refresh(context.Background()); err == nil {
+		t.Fatal("expected error for non-TSV response")
+	}
+	if r, ok := m.Lookup("tt0111161"); !ok || r.Average != 9.3 {
+		t.Fatalf("lookup after empty refresh = %+v ok=%v", r, ok)
+	}
+	after, err := os.ReadFile(diskPath)
+	if err != nil {
+		t.Fatalf("disk file missing: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Fatal("disk file was overwritten by empty dataset")
+	}
+	entries, err := os.ReadDir(filepath.Dir(diskPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "title.ratings.tsv.gz" {
+		t.Fatalf("temp files left behind: %v", entries)
+	}
+}
+
+func TestManagerLocalFileRejectsEmptyReload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ratings.tsv.gz")
+	writeGzipFile(t, path, []byte(sampleTSV))
+	m := New(Config{LocalFile: path})
+	if !m.LoadLocal() || !m.Ready() {
+		t.Fatal("LoadLocal should load the local file")
+	}
+	oldInfo, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("<html>maintenance</html>\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newTime := oldInfo.ModTime().Add(time.Minute)
+	if err := os.Chtimes(path, newTime, newTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Refresh(context.Background()); err == nil {
+		t.Fatal("expected error for empty local file")
+	}
+	if r, ok := m.Lookup("tt0111161"); !ok || r.Average != 9.3 {
+		t.Fatalf("lookup after failed reload = %+v ok=%v", r, ok)
+	}
+}
