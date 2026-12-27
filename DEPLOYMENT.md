@@ -15,7 +15,7 @@
 | 服务器 | 任意 Linux 发行版（systemd），x86_64 或 arm64，建议 1 vCPU / 1 GB 内存起 |
 | 域名 | 一个指向服务器公网 IP 的 A/AAAA 记录（如 `relay.example.com`），用于 HTTPS |
 | 端口 | 对外仅开放 `80` / `443`；`8787` 只监听 `127.0.0.1` |
-| 上游连通性 | 服务器需能访问 `api.themoviedb.org` 与 `image.tmdb.org`（443 出站） |
+| 上游连通性 | 服务器需能访问 `api.themoviedb.org`、`image.tmdb.org` 与 `datasets.imdbws.com`（443 出站；不访问 IMDb 时可设 `IMDB_RATINGS_ENABLED=false` 或使用本地文件） |
 | 构建环境 | 本地安装 Go 1.27+ 与 `make` |
 | 凭据 | TMDB API v3 的 Read Access Token（TMDB 账号 Settings → API 页面获取） |
 
@@ -93,6 +93,7 @@ sudo chown -R olytheater:olytheater /var/lib/olytheater-relay /etc/olytheater-re
 - `/var/lib/olytheater-relay`：缓存数据根目录（`DATA_DIR`）
   - `cache/json/`：JSON 磁盘缓存
   - `cache/images/`：图片磁盘缓存
+  - `imdb/`：IMDb 评分数据集缓存（`title.ratings.tsv.gz`，可删除重建）
 
 ### 4.2 编辑配置
 
@@ -196,6 +197,20 @@ sudo journalctl -u olytheater-relay -n 50 --no-pager
 | `TMDB_IMAGE_BASE` | `https://image.tmdb.org/t/p` | TMDB 图片基址 |
 | `UPSTREAM_TIMEOUT_SECONDS` | `10` | 单次上游请求超时（秒） |
 
+### 5.6 IMDb 评分
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `IMDB_RATINGS_ENABLED` | `true` | 是否启用 IMDb 评分数据集加载与 `/v1/imdb/*` 路由 |
+| `IMDB_RATINGS_URL` | `https://datasets.imdbws.com/title.ratings.tsv.gz` | 数据集下载地址 |
+| `IMDB_RATINGS_FILE` | 空 | 设置后从本地文件加载（不联网），按刷新周期检查 mtime；需 `olytheater` 用户可读，建议放在 `/var/lib/olytheater-relay/` 或 `/opt/olytheater-relay/` 下 |
+| `IMDB_RATINGS_REFRESH_HOURS` | `24` | 数据集刷新间隔（小时，正整数） |
+
+- 默认启用：启动后在后台下载并解析数据集（首次下载约 8.8 MB），写入 `DATA_DIR/imdb/title.ratings.tsv.gz`；解析后索引驻留内存（约 40 MB，刷新期间新旧索引短暂共存约 80 MB），不占用 JSON / 图片缓存配额。
+- 数据集未就绪或功能关闭时，`/v1/imdb/*` 返回 `503 ERR_IMDB_UNAVAILABLE`（带 `Retry-After: 60`），其余接口不受影响；服务启动不因下载失败而中止，失败后 10 分钟重试。
+- 本地文件模式不发起网络下载；替换文件后在下个刷新周期（或重启）生效。
+- 数据来源：IMDb 官方数据集（`https://www.imdb.com/interfaces/`），仅限非商业使用。
+
 ---
 
 ## 6. 反向代理与 HTTPS
@@ -281,7 +296,8 @@ sudo ufw enable
 ```bash
 # 服务器本机
 curl -s http://127.0.0.1:8787/health
-# 期望：{"status":"ok","ts":1798118268}
+# 期望：{"status":"ok","ts":1798118268,"imdb":{"ready":true,"titles":1600000,"updatedAt":1798110000}}
+# 首次启动下载/解析完成前 imdb.ready 为 false，属正常现象
 
 # 外部
 curl -s https://relay.example.com/health
@@ -352,10 +368,11 @@ sudo journalctl -u olytheater-relay --since "1 hour ago" | grep '"status":401'
 ### 8.2 缓存目录
 
 ```bash
-du -sh /var/lib/olytheater-relay/cache/json /var/lib/olytheater-relay/cache/images
+du -sh /var/lib/olytheater-relay/cache/json /var/lib/olytheater-relay/cache/images /var/lib/olytheater-relay/imdb
 ```
 
 - 缓存均为可重建数据，超过上限会自动按 LRU 淘汰
+- `imdb/title.ratings.tsv.gz` 可删除重建（重启或下次刷新自动重新下载；本地文件模式除外）
 - 需要强制清空时先停服务再删除目录内容，避免与正在写入的文件冲突：
 
 ```bash
@@ -394,6 +411,8 @@ sudo systemctl start olytheater-relay
 sudo systemctl status olytheater-relay --no-pager
 curl -s http://127.0.0.1:8787/health
 ```
+
+> 新增 IMDb 评分功能后升级：无数据库/缓存结构迁移，无需新增必填环境变量，替换二进制并重启即可。首次启动会在后台下载 IMDb 数据集，完成前 `/v1/imdb/*` 返回 `503 ERR_IMDB_UNAVAILABLE`；就绪后可观察 `/health` 的 `imdb.ready` 为 `true`，日志出现 `imdb ratings loaded` / `imdb ratings updated`。旧版 `/etc/olytheater-relay/env` 可直接沿用（新配置项见第 5.6 节）。
 
 ### 9.2 回滚
 
@@ -438,6 +457,8 @@ sudo systemctl start olytheater-relay
 | 偶发 `401 ERR_TIMESTAMP_EXPIRED` | 客户端系统时间偏差超过 ±60 秒；客户端会读取 `serverTime` 自动校准并重试一次。服务器自身时钟也建议启用 NTP：`timedatectl set-ntp true` |
 | 大量 `429 ERR_RATE_LIMITED` | 触发 IP/ClientId 限流或上游 TMDB 429。检查是否有异常重放；必要时调高 `RATE_LIMIT_API` / `RATE_LIMIT_IMG`，并确认 `TRUST_PROXY=true` 时反向代理确实传了 `X-Forwarded-For` |
 | 大量 `502 / 504 ERR_UPSTREAM_UNAVAILABLE` | 服务器无法访问 `api.themoviedb.org` / `image.tmdb.org`。在服务器上测试：`curl -sI https://api.themoviedb.org/3/configuration`；必要时配置服务器出站网络 |
+| `/v1/imdb/*` 返回 `503 ERR_IMDB_UNAVAILABLE` | IMDb 数据集尚未下载/解析完成或功能关闭。检查 `/health` 的 `imdb.ready` 与 `journalctl` 中的 `imdb ratings refresh failed`；确认服务器可访问 `https://datasets.imdbws.com/title.ratings.tsv.gz`（`curl -sI`）；无法出网时设置 `IMDB_RATINGS_ENABLED=false` 或 `IMDB_RATINGS_FILE` 指向本地文件 |
+| 日志提示 `dataset contains no ratings`、`downloaded dataset contains no ratings` 或 `imdb ratings refresh failed` | 本地文件/下载内容不是有效 TSV（或为空）。删除 `/var/lib/olytheater-relay/imdb/title.ratings.tsv.gz` 后重启重新下载；本地文件模式请检查文件格式与 `olytheater` 用户读权限 |
 | 门户页正常但 API 返回 `403 ERR_PATH_NOT_ALLOWED` | 请求了未在白名单内的路径、非法 ID 或非白名单图片尺寸（如 `original`） |
 | 磁盘持续增长 | 检查 `du -sh /var/lib/olytheater-relay/cache/*`，按需调低 `IMAGE_CACHE_MAX_BYTES` / `DISK_JSON_CACHE_MAX_BYTES` 后重启 |
 
