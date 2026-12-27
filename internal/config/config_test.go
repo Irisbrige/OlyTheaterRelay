@@ -35,20 +35,39 @@ func TestFromLookupDefaultsAndRequired(t *testing.T) {
 	if cfg.KVCacheEnabled != true || cfg.ImageCacheMaxBytes != 2<<30 {
 		t.Fatalf("unexpected cache defaults: %+v", cfg)
 	}
+	if !cfg.IMDBRatingsEnabled || cfg.IMDBRatingsURL != "https://datasets.imdbws.com/title.ratings.tsv.gz" ||
+		cfg.IMDBRatingsFile != "" || cfg.IMDBRatingsRefreshHours != 24 {
+		t.Fatalf("unexpected imdb defaults: %+v", cfg)
+	}
 
 	cfg, err = FromLookup(lookupFrom(map[string]string{
-		"TMDB_READ_ACCESS_TOKEN":  "tok",
-		"SIGNING_SECRET_CURRENT":  "sec",
-		"SIGNING_SECRET_PREVIOUS": "old",
-		"KV_CACHE_ENABLED":        "false",
-		"TRUST_PROXY":             "true",
-		"RATE_LIMIT_API":          "50",
+		"TMDB_READ_ACCESS_TOKEN":     "tok",
+		"SIGNING_SECRET_CURRENT":     "sec",
+		"SIGNING_SECRET_PREVIOUS":    "old",
+		"KV_CACHE_ENABLED":           "false",
+		"TRUST_PROXY":                "true",
+		"RATE_LIMIT_API":             "50",
+		"IMDB_RATINGS_ENABLED":       "false",
+		"IMDB_RATINGS_FILE":          "/tmp/ratings.tsv.gz",
+		"IMDB_RATINGS_REFRESH_HOURS": "6",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.SigningKeyIDPrevious != "v0" || cfg.KVCacheEnabled || !cfg.TrustProxy || cfg.RateLimitAPI != 50 {
 		t.Fatalf("unexpected overrides: %+v", cfg)
+	}
+	if cfg.IMDBRatingsEnabled || cfg.IMDBRatingsFile != "/tmp/ratings.tsv.gz" || cfg.IMDBRatingsRefreshHours != 6 {
+		t.Fatalf("unexpected imdb overrides: %+v", cfg)
+	}
+	for _, bad := range []map[string]string{
+		{"TMDB_READ_ACCESS_TOKEN": "tok", "SIGNING_SECRET_CURRENT": "sec", "IMDB_RATINGS_ENABLED": "maybe"},
+		{"TMDB_READ_ACCESS_TOKEN": "tok", "SIGNING_SECRET_CURRENT": "sec", "IMDB_RATINGS_REFRESH_HOURS": "0"},
+		{"TMDB_READ_ACCESS_TOKEN": "tok", "SIGNING_SECRET_CURRENT": "sec", "IMDB_RATINGS_REFRESH_HOURS": "abc"},
+	} {
+		if _, err := FromLookup(lookupFrom(bad)); err == nil {
+			t.Fatalf("expected error for %v", bad)
+		}
 	}
 
 	if _, err := FromLookup(lookupFrom(map[string]string{

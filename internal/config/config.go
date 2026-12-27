@@ -35,6 +35,10 @@ type Config struct {
 	UpstreamTimeoutSeconds  int64
 	MaxURLLength            int
 	TrustProxy              bool
+	IMDBRatingsEnabled      bool
+	IMDBRatingsURL          string
+	IMDBRatingsFile         string
+	IMDBRatingsRefreshHours int64
 }
 
 // LookupFunc matches os.LookupEnv.
@@ -89,6 +93,8 @@ func FromLookup(lookup LookupFunc) (Config, error) {
 		SigningSecretPrevious: get("SIGNING_SECRET_PREVIOUS", ""),
 		ImgTokenSecret:        get("IMG_TOKEN_SECRET", ""),
 		MaxURLLength:          2048,
+		IMDBRatingsURL:        get("IMDB_RATINGS_URL", "https://datasets.imdbws.com/title.ratings.tsv.gz"),
+		IMDBRatingsFile:       get("IMDB_RATINGS_FILE", ""),
 	}
 	if cfg.TMDBToken == "" {
 		return Config{}, errors.New("TMDB_READ_ACCESS_TOKEN is required")
@@ -140,6 +146,12 @@ func FromLookup(lookup LookupFunc) (Config, error) {
 	}
 	cfg.MaxURLLength = int(maxURL)
 	if cfg.TrustProxy, err = getBool("TRUST_PROXY", false); err != nil {
+		return Config{}, err
+	}
+	if cfg.IMDBRatingsEnabled, err = getBool("IMDB_RATINGS_ENABLED", true); err != nil {
+		return Config{}, err
+	}
+	if cfg.IMDBRatingsRefreshHours, err = getInt("IMDB_RATINGS_REFRESH_HOURS", 24); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil

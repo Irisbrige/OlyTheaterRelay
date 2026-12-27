@@ -63,6 +63,10 @@ make run
 | `TMDB_API_BASE` | `https://api.themoviedb.org/3` | TMDB API 基址 |
 | `TMDB_IMAGE_BASE` | `https://image.tmdb.org/t/p` | TMDB 图片基址 |
 | `UPSTREAM_TIMEOUT_SECONDS` | `10` | 上游请求超时 |
+| `IMDB_RATINGS_ENABLED` | `true` | 是否启用 IMDb 评分数据集加载与 `/v1/imdb/*` 路由 |
+| `IMDB_RATINGS_URL` | `https://datasets.imdbws.com/title.ratings.tsv.gz` | IMDb 评分数据集下载地址 |
+| `IMDB_RATINGS_FILE` | 空 | 设置后从本地文件加载（不联网），按刷新周期检查 mtime |
+| `IMDB_RATINGS_REFRESH_HOURS` | `24` | 数据集刷新间隔（小时，正整数） |
 
 ## systemd 部署
 
