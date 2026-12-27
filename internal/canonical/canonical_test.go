@@ -1,6 +1,10 @@
 package canonical
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
 
 func TestResolveTMDB(t *testing.T) {
 	valid := []struct {
@@ -208,5 +212,66 @@ func TestCanonicalizeCacheKeyAndPolicy(t *testing.T) {
 	}
 	if !pc.Policy.Persist || pc.Policy.FreshSeconds != 24*3600 || pc.Policy.StaleSeconds != 7*24*3600+12*3600 {
 		t.Fatalf("unexpected person combined_credits policy: %+v", pc.Policy)
+	}
+}
+
+func TestResolveIMDB(t *testing.T) {
+	r, ok := ResolveIMDB("/v1/imdb/ratings")
+	if !ok || !r.Batch || r.Tconst != "" {
+		t.Fatalf("batch route = %+v ok=%v", r, ok)
+	}
+	r, ok = ResolveIMDB("/v1/imdb/ratings/tt0111161")
+	if !ok || r.Batch || r.Tconst != "tt0111161" {
+		t.Fatalf("single route = %+v ok=%v", r, ok)
+	}
+	for _, p := range []string{
+		"/v1/imdb/",
+		"/v1/imdb/ratings/",
+		"/v1/imdb/ratings/tt1",
+		"/v1/imdb/ratings/tt0111161/extra",
+		"/v1/imdb/ratings/tt0111161abc",
+		"/v1/imdb/ratings/abc",
+		"/v1/imdb/other",
+		"/v1/imdb/ratings/tt0111161/",
+		"/v2/imdb/ratings",
+	} {
+		if _, ok := ResolveIMDB(p); ok {
+			t.Errorf("expected %q invalid", p)
+		}
+	}
+}
+
+func TestParseBatchIDs(t *testing.T) {
+	ids, err := ParseBatchIDs("tt0111161, tt0068646,tt0111161,")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 2 || ids[0] != "tt0111161" || ids[1] != "tt0068646" {
+		t.Fatalf("ids = %v", ids)
+	}
+	for _, raw := range []string{"", " ", ",", "tt0111161,bad", "tt1", "TT0111161"} {
+		if _, err := ParseBatchIDs(raw); err == nil {
+			t.Errorf("expected error for %q", raw)
+		}
+	}
+
+	many := make([]string, 0, 101)
+	for i := 0; i < 100; i++ {
+		many = append(many, fmt.Sprintf("tt%07d", i+1))
+	}
+	if got, err := ParseBatchIDs(strings.Join(many, ",")); err != nil || len(got) != 100 {
+		t.Fatalf("100 ids should pass: len=%d err=%v", len(got), err)
+	}
+	many = append(many, "tt0000101")
+	if _, err := ParseBatchIDs(strings.Join(many, ",")); err == nil {
+		t.Fatal("101 ids should fail")
+	}
+	// Duplicates count once toward the limit.
+	dup := make([]string, 0, 200)
+	for i := 0; i < 200; i++ {
+		dup = append(dup, "tt0111161")
+	}
+	if got, err := ParseBatchIDs(strings.Join(dup, ",")); err != nil || len(got) != 1 {
+		t.Fatalf("duplicates should dedupe: len=%d err=%v", len(got), err)
 	}
 }

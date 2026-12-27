@@ -146,6 +146,66 @@ func ResolveTMDB(path string) (Route, bool) {
 	return Route{}, false
 }
 
+// MaxBatchIMDBIDs is the maximum number of unique ids in one batch request.
+const MaxBatchIMDBIDs = 100
+
+var tconstRe = regexp.MustCompile(`^tt\d{5,12}$`)
+
+// IMDBRoute describes a validated /v1/imdb/* request path.
+type IMDBRoute struct {
+	Tconst string // set for single lookups
+	Batch  bool   // true for /v1/imdb/ratings
+}
+
+// ResolveIMDB validates a decoded /v1/imdb/* request path.
+func ResolveIMDB(path string) (IMDBRoute, bool) {
+	const prefix = "/v1/imdb/"
+	if !strings.HasPrefix(path, prefix) {
+		return IMDBRoute{}, false
+	}
+	rest := strings.TrimPrefix(path, prefix)
+	if rest == "ratings" {
+		return IMDBRoute{Batch: true}, true
+	}
+	if strings.HasPrefix(rest, "ratings/") {
+		id := strings.TrimPrefix(rest, "ratings/")
+		if strings.Contains(id, "/") || !tconstRe.MatchString(id) {
+			return IMDBRoute{}, false
+		}
+		return IMDBRoute{Tconst: id}, true
+	}
+	return IMDBRoute{}, false
+}
+
+// ParseBatchIDs parses and validates the comma-separated ids query value.
+// Empty tokens are ignored, duplicates are removed, and at most
+// MaxBatchIMDBIDs unique ids are allowed.
+func ParseBatchIDs(raw string) ([]string, error) {
+	var out []string
+	seen := make(map[string]struct{})
+	for _, part := range strings.Split(raw, ",") {
+		id := strings.TrimSpace(part)
+		if id == "" {
+			continue
+		}
+		if !tconstRe.MatchString(id) {
+			return nil, errors.New("invalid IMDb id")
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("ids is required")
+	}
+	if len(out) > MaxBatchIMDBIDs {
+		return nil, errors.New("too many ids (max 100)")
+	}
+	return out, nil
+}
+
 func oneOf(v string, opts ...string) bool {
 	for _, o := range opts {
 		if v == o {
