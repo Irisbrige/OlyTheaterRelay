@@ -102,16 +102,6 @@ func ResolveDanmu(path, method string) (DanmuRoute, bool) {
 			Post:         true,
 			Allowed:      danmuAllowed("format"),
 		}, true
-	case "/api/v2/fongmi/danmaku":
-		if method != "GET" && method != "POST" {
-			return DanmuRoute{}, false
-		}
-		return DanmuRoute{
-			UpstreamPath: up,
-			Category:     CategoryDanmuComment,
-			Post:         method == "POST",
-			Allowed:      danmuAllowed("name", "episode", "format"),
-		}, true
 	}
 
 	if method == "GET" {
@@ -153,7 +143,7 @@ func CanonicalizeDanmu(r DanmuRoute, requestPath, rawQuery string) (DanmuCanonic
 			continue
 		}
 		switch k {
-		case "keyword", "anime", "name", "episode", "url":
+		case "keyword", "anime", "url":
 			if v = strings.TrimSpace(v); v != "" {
 				out[k] = v
 			}

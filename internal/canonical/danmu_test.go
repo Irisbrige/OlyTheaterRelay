@@ -15,8 +15,6 @@ func TestResolveDanmu(t *testing.T) {
 		{"/v1/danmu/api/v2/bangumi/6220814", "GET", "/api/v2/bangumi/6220814", CategoryDanmuDetail, false},
 		{"/v1/danmu/api/v2/comment/13002", "GET", "/api/v2/comment/13002", CategoryDanmuComment, false},
 		{"/v1/danmu/api/v2/comment", "GET", "/api/v2/comment", CategoryDanmuComment, false},
-		{"/v1/danmu/api/v2/fongmi/danmaku", "GET", "/api/v2/fongmi/danmaku", CategoryDanmuComment, false},
-		{"/v1/danmu/api/v2/fongmi/danmaku", "POST", "/api/v2/fongmi/danmaku", CategoryDanmuComment, true},
 		{"/v1/danmu/api/v2/match", "POST", "/api/v2/match", CategoryDanmuSearch, true},
 		{"/v1/danmu/api/v2/segmentcomment", "POST", "/api/v2/segmentcomment", CategoryDanmuComment, true},
 	}
@@ -38,6 +36,8 @@ func TestResolveDanmu(t *testing.T) {
 		{"/v1/danmu/api/v2/bangumi/abc", "GET"},
 		{"/v1/danmu/api/v2/bangumi/1234567890123", "GET"},
 		{"/v1/danmu/api/v2/comment/abc", "GET"},
+		{"/v1/danmu/api/v2/fongmi/danmaku", "GET"},
+		{"/v1/danmu/api/v2/fongmi/danmaku", "POST"},
 		{"/v1/danmu/api/v2/logs", "GET"},
 		{"/v1/danmu/api/v2/favorite/list", "GET"},
 		{"/v1/danmu/api/v2/local-danmu/list", "GET"},

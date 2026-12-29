@@ -118,7 +118,7 @@ location / {
 
 - JSON：`/v1/tmdb/configuration`、`/v1/tmdb/genre/{movie|tv}/list`、`/v1/tmdb/trending/{all|movie|tv}/{day|week}`、`/v1/tmdb/movie/{popular|top_rated|now_playing|upcoming}`、`/v1/tmdb/tv/{popular|top_rated|on_the_air|airing_today}`、`/v1/tmdb/discover/{movie|tv}`、`/v1/tmdb/movie/{id}`、`/v1/tmdb/tv/{id}`、`/v1/tmdb/tv/{id}/season/{n}`、`/v1/tmdb/collection/{id}`、`/v1/tmdb/person/{id}`、`/v1/tmdb/person/{id}/combined_credits`、`/v1/tmdb/search/{multi|movie|tv|person|collection}`、`/v1/tmdb/find/{external_id}`
 - IMDb 评分：`/v1/imdb/ratings/{tconst}`（单条）、`/v1/imdb/ratings?ids=tt...,tt...`（批量，最多 100 个唯一 ID）
-- danmu_api 中继：`/v1/danmu/api/v2/*`（GET：`search/anime`、`search/episodes`、`bangumi/{id}`、`comment/{id}`、`comment?url=`、`fongmi/danmaku`；POST：`match`、`segmentcomment`、`fongmi/danmaku`），路径原样透传到上游，多上游主备切换
+- danmu_api 中继：`/v1/danmu/api/v2/*`（GET：`search/anime`、`search/episodes`、`bangumi/{id}`、`comment/{id}`、`comment?url=`；POST：`match`、`segmentcomment`），路径原样透传到上游，多上游主备切换
 - 图片：`/v1/img/{w185|w342|w500|w780|w1280}/{file}`
 - 健康检查：`/health`（无需签名）
 - 门户页：`/`

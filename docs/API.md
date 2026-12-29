@@ -1,6 +1,6 @@
 # KinelumRelay API 参考
 
-本文档描述 KinelumRelay 当前版本提供的全部 HTTP 接口，包括公开端点、TMDB 只读中转、图片加速、IMDb 评分查询、鉴权、缓存、限流与错误码。
+本文档描述 KinelumRelay 当前版本提供的全部 HTTP 接口，包括公开端点、TMDB 只读中转、图片加速、IMDb 评分查询、`danmu_api` 弹幕中继、鉴权、缓存、限流与错误码。
 
 - 签名算法与客户端恢复策略见 [`CLIENT_INTEGRATION.md`](CLIENT_INTEGRATION.md)
 - 配置项与部署方式见 [`README.md`](../README.md) 与 [`DEPLOYMENT.md`](../DEPLOYMENT.md)
@@ -15,13 +15,13 @@
 | --- | --- |
 | Base URL | 部署实例的 HTTPS 域名，例如 `https://relay.example.com` |
 | 协议 | HTTP/1.1 或 HTTP/2，生产环境应启用 HTTPS |
-| 方法 | 仅支持 `GET`；其它方法返回 `405 ERR_METHOD_NOT_ALLOWED` 与 `Allow: GET` |
+| 方法 | 默认仅支持 `GET`；`/v1/danmu/*` 下白名单内路由额外支持 `POST`。其它方法返回 `405 ERR_METHOD_NOT_ALLOWED`（并附带 `Allow` 头） |
 | 字符编码 | 请求与响应均为 UTF-8 |
-| 版本前缀 | `/v1/tmdb/*`、`/v1/img/*`、`/v1/imdb/*` |
+| 版本前缀 | `/v1/tmdb/*`、`/v1/img/*`、`/v1/imdb/*`、`/v1/danmu/*` |
 
 ### 1.2 鉴权
 
-`/v1/tmdb/*`、`/v1/img/*` 与 `/v1/imdb/*` 必须携带以下 5 个请求头：
+`/v1/tmdb/*`、`/v1/img/*`、`/v1/imdb/*` 与 `/v1/danmu/*` 必须携带以下 5 个请求头：
 
 | Header | 约束 | 示例 |
 | --- | --- | --- |
@@ -40,21 +40,22 @@ METHOD\nPATH\nSORTED_QUERY\nTIMESTAMP\nNONCE\nCLIENT_ID
 - `PATH` 为以 `/` 开头的规范路径（不含域名与 Query）。
 - `SORTED_QUERY` 对**原始 Query** 按 key/value 的 ASCII 字节序排序，并按 RFC 3986 编码（仅保留 `A-Z a-z 0-9 - . _ ~`）；无 Query 时为空字符串。
 - 签名使用 `SIGNING_SECRET_CURRENT`（或轮换期的 `SIGNING_SECRET_PREVIOUS`）的 UTF-8 字节作为 HMAC 密钥。
-- JSON 路由（`/v1/tmdb/*`、`/v1/imdb/*`）校验 Nonce 一次性；图片路由（`/v1/img/*`）仍校验时间窗与签名，但不记录/不拒绝重复 Nonce。
+- JSON 路由（`/v1/tmdb/*`、`/v1/imdb/*`、`/v1/danmu/*`）校验 Nonce 一次性；图片路由（`/v1/img/*`）仍校验时间窗与签名，但不记录/不拒绝重复 Nonce。
+- `POST /v1/danmu/*` 签名时 `METHOD` 使用 `POST`，请求体**不参与**签名计算。
 - 公开端点 `/health`、`/`、`/assets/*` 无需鉴权。
 
 ### 1.3 请求处理顺序
 
 API 请求按以下顺序处理，命中即返回，不再继续：
 
-1. 方法检查：非 `GET` → `405 ERR_METHOD_NOT_ALLOWED`
+1. 方法检查：非 `GET`（且非 `/v1/danmu/*` 下的 `POST`）→ `405 ERR_METHOD_NOT_ALLOWED`
 2. URL 长度检查：`len(RequestURI) > MAX_URL_LENGTH`（默认 2048）→ `414 ERR_URL_TOO_LONG`
-3. 路径白名单与路径参数校验 → `403 ERR_PATH_NOT_ALLOWED`
+3. 路径白名单与路径/方法组合校验 → `403 ERR_PATH_NOT_ALLOWED`
 4. 限流（IP 与 `X-Kinelum-Client-Id` 双维度）→ `429 ERR_RATE_LIMITED`
 5. 鉴权（时间窗、HMAC 签名、Nonce）→ `401`
 6. 路由处理（缓存/回源/本地索引查询）
 
-> 因此，未签名访问不存在的路径会先得到 `403`；超限流量的未签名请求会先得到 `429`。
+> 因此，未签名访问不存在的路径会先得到 `403`；超限流量的未签名请求会先得到 `429`；`/v1/danmu/*` 下白名单内路径若用错 `GET`/`POST`，会先通过步骤 1 并在步骤 3 得到 `403`。
 
 ### 1.4 通用响应头
 
@@ -94,19 +95,20 @@ API 请求按以下顺序处理，命中即返回，不再继续：
 
 | HTTP | 错误码 | 触发条件 |
 | --- | --- | --- |
-| `400` | `ERR_BAD_REQUEST` | Query 百分号编码非法；IMDb 批量 `ids` 为空、含非法 ID 或超过 100 个唯一 ID |
+| `400` | `ERR_BAD_REQUEST` | Query 百分号编码非法；IMDb 批量 `ids` 为空、含非法 ID 或超过 100 个唯一 ID；`/v1/danmu/*` 缺少必填 Query 参数或 POST 请求体超过 1 MiB/不可读 |
 | `401` | `ERR_INVALID_SIGNATURE` | 缺少或格式错误的鉴权头、未知 Key Id、签名不匹配 |
 | `401` | `ERR_TIMESTAMP_EXPIRED` | 时间戳超出允许窗口（响应含 `serverTime` 与 `X-Kinelum-Server-Time`） |
-| `401` | `ERR_NONCE_REPLAYED` | JSON 路由重复使用同一 Nonce |
-| `403` | `ERR_PATH_NOT_ALLOWED` | 路径不在白名单、路径参数非法、图片尺寸/文件名非法、非法 IMDb `tconst` |
-| `404` | `ERR_NOT_FOUND` | 上游 TMDB/图片 404；IMDb 单条未收录；不存在的静态资源 |
-| `405` | `ERR_METHOD_NOT_ALLOWED` | 非 `GET` 请求（响应含 `Allow: GET`） |
+| `401` | `ERR_NONCE_REPLAYED` | JSON 路由（含 `/v1/danmu/*`）重复使用同一 Nonce |
+| `403` | `ERR_PATH_NOT_ALLOWED` | 路径不在白名单、路径参数非法、图片尺寸/文件名非法、非法 IMDb `tconst`、`/v1/danmu/*` 方法与路由不匹配 |
+| `404` | `ERR_NOT_FOUND` | 上游 TMDB/图片/`danmu_api` 404；IMDb 单条未收录；不存在的静态资源 |
+| `405` | `ERR_METHOD_NOT_ALLOWED` | 非允许方法（普通路径 `Allow: GET`，`/v1/danmu/*` 为 `Allow: GET, POST`） |
 | `414` | `ERR_URL_TOO_LONG` | API 请求 URI 超过 `MAX_URL_LENGTH` |
-| `429` | `ERR_RATE_LIMITED` | 触发本地限流，或上游 TMDB 返回 429（透传 `Retry-After`） |
+| `429` | `ERR_RATE_LIMITED` | 触发本地限流，或上游 TMDB/`danmu_api` 返回 429（透传 `Retry-After`） |
 | `500` | `ERR_INTERNAL` | 门户页不可用或响应编码失败（罕见） |
-| `502` | `ERR_UPSTREAM_UNAVAILABLE` | 上游 TMDB/图片 CDN 返回异常状态或不可达 |
+| `502` | `ERR_UPSTREAM_UNAVAILABLE` | 上游 TMDB/图片 CDN/`danmu_api` 返回异常状态、响应体超限或不可达 |
 | `503` | `ERR_IMDB_UNAVAILABLE` | IMDb 评分数据集尚未就绪或功能关闭（`Retry-After: 60`） |
-| `504` | `ERR_UPSTREAM_UNAVAILABLE` | 上游 TMDB 请求超时 |
+| `503` | `ERR_DANMU_UNAVAILABLE` | 未配置 `DANMU_API_UPSTREAMS`（弹幕中继功能关闭，`Retry-After: 60`） |
+| `504` | `ERR_UPSTREAM_UNAVAILABLE` | 上游 TMDB/`danmu_api` 请求超时 |
 
 ---
 
@@ -116,7 +118,7 @@ API 请求按以下顺序处理，命中即返回，不再继续：
 
 ### 2.1 `GET /health`
 
-健康检查与时钟基准，同时返回 IMDb 数据集状态。
+健康检查与时钟基准，同时返回 IMDb 数据集与弹幕中继状态。
 
 响应头：`Content-Type: application/json; charset=utf-8`、`Cache-Control: no-store`、`X-Kinelum-Cache: BYPASS`。
 
@@ -128,6 +130,10 @@ API 请求按以下顺序处理，命中即返回，不再继续：
     "ready": true,
     "titles": 1600000,
     "updatedAt": 1798110000
+  },
+  "danmu": {
+    "enabled": true,
+    "upstreams": 1
   }
 }
 ```
@@ -139,6 +145,8 @@ API 请求按以下顺序处理，命中即返回，不再继续：
 | `imdb.ready` | boolean | IMDb 评分数据集是否已加载可用 |
 | `imdb.titles` | integer | 已加载的评分条目数；未就绪或关闭时为 `0` |
 | `imdb.updatedAt` | integer | 数据集加载时间（Unix 秒）；未就绪或关闭时为 `0` |
+| `danmu.enabled` | boolean | 是否已配置并启用 `danmu_api` 中继 |
+| `danmu.upstreams` | integer | 已配置的 `danmu_api` 上游数量；未启用时为 `0` |
 
 ### 2.2 `GET /`
 
@@ -388,20 +396,262 @@ GET /v1/imdb/ratings?ids=tt0111161,tt0068646,...
 
 ---
 
-## 6. 限流
+## 6. `danmu_api` 弹幕中继 API
+
+将客户端请求经签名校验与限流后透传至自建 `danmu_api` 上游（剥离 `/v1/danmu` 前缀并由服务端自动注入 `/{token}`）。支持多上游按配置顺序主备切换与 30 秒失败冷却。
+
+- **鉴权与限流**：与 `/v1/tmdb/*` 完全一致（时间窗 + HMAC-SHA256 + 一次性 Nonce；共用 API 限流器）。
+- **未启用**：未配置 `DANMU_API_UPSTREAMS` 时返回 `503 ERR_DANMU_UNAVAILABLE`（`Retry-After: 60`）。
+- **请求体与响应体上限**：POST 请求体上限 `1 MiB`（超限返回 `400 ERR_BAD_REQUEST`）；上游响应体上限 `16 MiB`（超限返回 `502 ERR_UPSTREAM_UNAVAILABLE`）。
+- **POST Content-Type**：仅当请求头为 JSON 类型时原样透传，其余默认改为 `application/json`。
+- **超时**：默认单次上游超时 `30s`（`DANMU_API_TIMEOUT_SECONDS`），主备切换总预算覆盖全部上游；客户端建议超时设 ≥ `35s`。
+
+### 6.1 路由白名单与 Query 参数约束
+
+路径参数约束：`{animeId}` 与 `{commentId}` 必须匹配 `^\d{1,12}$`，否则返回 `403 ERR_PATH_NOT_ALLOWED`。未在白名单中的 Query 参数会被静默丢弃；必填参数缺失返回 `400 ERR_BAD_REQUEST`。
+
+| 方法与路由 | 允许的 Query 参数 | 必填 | 缓存（Fresh / Stale / 落盘） |
+| --- | --- | --- | --- |
+| `GET /v1/danmu/api/v2/search/anime` | `keyword` | `keyword` | 15 分钟 / 25 分钟 / 否 |
+| `GET /v1/danmu/api/v2/search/episodes` | `keyword`, `anime` | 至少其一 | 15 分钟 / 25 分钟 / 否 |
+| `GET /v1/danmu/api/v2/bangumi/{animeId}` | 无 | — | 12 小时 / 3 天 / 是 |
+| `GET /v1/danmu/api/v2/comment/{commentId}` | `format`, `duration`, `segmentflag` | — | 6 小时 / 1 天 / 是 |
+| `GET /v1/danmu/api/v2/comment` | `url`, `format`, `duration`, `segmentflag` | `url` | 6 小时 / 1 天 / 是 |
+| `POST /v1/danmu/api/v2/match` | 无 | — | 不缓存（`BYPASS`） |
+| `POST /v1/danmu/api/v2/segmentcomment` | `format` | — | 不缓存（`BYPASS`） |
+
+参数规范化规则：
+- `keyword` / `anime` / `url`：去首尾空白，空值丢弃。
+- `format`：转小写，匹配 `^[a-z0-9._-]{1,32}$`（实测常用值：`json`、`xml`；省略或未知值时上游默认返回 `json`）。
+- `duration` / `segmentflag`：转小写，仅接受 `"true"` 或 `"false"`。
+- 注意：弹弹play 官方常见的 `withRelated`、`chConvert`、`from` 参数当前**不在白名单内**，会被 Relay 丢弃。
+
+### 6.2 实测响应结构（基于线上 `danmu_api` 上游）
+
+以下字段均基于当前对接的 `danmu_api` 上游实测整理。
+
+#### (1) `GET /v1/danmu/api/v2/search/anime?keyword=...`
+
+```json
+{
+  "errorCode": 0,
+  "success": true,
+  "errorMessage": "",
+  "animes": [
+    {
+      "animeId": 2125916,
+      "bangumiId": "mzc002002kqssyu",
+      "animeTitle": "庆余年 第二季(2024)【国产剧】from tencent",
+      "type": "国产剧",
+      "typeDescription": "国产剧",
+      "imageUrl": "https://...",
+      "startDate": "2024-01-01T00:00:00Z",
+      "episodeCount": 37,
+      "rating": 0,
+      "isFavorited": true,
+      "source": "tencent",
+      "aliases": []
+    }
+  ],
+  "tmdbSeasonBoundaries": null
+}
+```
+
+无命中时仍返回 `200`，`animes` 为空数组 `[]`。
+
+#### (2) `GET /v1/danmu/api/v2/search/episodes?anime=...`（或 `?keyword=...`）
+
+```json
+{
+  "errorCode": 0,
+  "success": true,
+  "errorMessage": "",
+  "animes": [
+    {
+      "animeId": 2125916,
+      "animeTitle": "庆余年 第二季(2024)【国产剧】from tencent",
+      "type": "国产剧",
+      "typeDescription": "国产剧",
+      "episodes": [
+        {
+          "episodeId": 10076,
+          "episodeTitle": "【qq】 庆余年第二季 第1集 ...",
+          "url": "https://v.qq.com/..."
+        }
+      ]
+    }
+  ]
+}
+```
+
+#### (3) `GET /v1/danmu/api/v2/bangumi/{animeId}`
+
+```json
+{
+  "errorCode": 0,
+  "success": true,
+  "errorMessage": "",
+  "bangumi": {
+    "animeId": 2125916,
+    "bangumiId": "mzc002002kqssyu",
+    "animeTitle": "庆余年 第二季(2024)【国产剧】from tencent",
+    "imageUrl": "https://...",
+    "isOnAir": true,
+    "airDay": 1,
+    "isFavorited": true,
+    "rating": 0,
+    "type": "国产剧",
+    "typeDescription": "国产剧",
+    "seasons": [
+      {
+        "id": "season-2125916",
+        "airDate": "2024-01-01T00:00:00Z",
+        "name": "Season 1",
+        "episodeCount": 37
+      }
+    ],
+    "episodes": [
+      {
+        "seasonId": "season-2125916",
+        "episodeId": 10076,
+        "episodeTitle": "【qq】 庆余年第二季 第1集 ...",
+        "episodeNumber": "1",
+        "airDate": "2024-01-01T00:00:00Z",
+        "url": "https://v.qq.com/..."
+      }
+    ]
+  }
+}
+```
+
+> 注意：`bangumi.episodes[].episodeNumber` 实测为 **string**（如 `"1"`），客户端解码时勿按 integer 强解。
+
+#### (4) `POST /v1/danmu/api/v2/match`
+
+请求体示例：
+
+```json
+{
+  "fileName": "庆余年 S01E01.mkv",
+  "fileHash": "",
+  "fileSize": 0,
+  "videoDuration": 2730,
+  "matchMode": "fileNameOnly"
+}
+```
+
+命中响应（`200`）：
+
+```json
+{
+  "errorCode": 0,
+  "success": true,
+  "errorMessage": "",
+  "isMatched": true,
+  "matches": [
+    {
+      "episodeId": 10113,
+      "animeId": 3484607,
+      "animeTitle": "庆余年 第一季(2019)【国产剧】from tencent",
+      "episodeTitle": "【qq】 庆余年 第1集 ...",
+      "type": "国产剧",
+      "typeDescription": "国产剧",
+      "shift": 0,
+      "imageUrl": "https://...",
+      "url": "https://v.qq.com/..."
+    }
+  ]
+}
+```
+
+> **重要避坑**：实测传入完全不存在的文件名时，上游**仍可能返回 `isMatched: true`**，且 `matches[0]` 为占位项（`animeId: 0`、`typeDescription: "链接解析"`、`episodeTitle: "【unknown】 ..."`、`url: "<原 fileName>"`）。客户端须过滤 `animeId == 0` 或 `typeDescription == "链接解析"` 的假匹配。
+
+#### (5) `GET /v1/danmu/api/v2/comment/{commentId}`（及 `?duration=true` / `?format=xml`）
+
+JSON 响应（`Content-Type: application/json`，默认格式；**不含** `errorCode` / `success` / `errorMessage` 外壳）：
+
+```json
+{
+  "videoDuration": 2730,
+  "count": 42304,
+  "comments": [
+    {
+      "p": "0.00,1,16777215,[qq]",
+      "m": "五竹 x 2",
+      "cid": 1,
+      "t": 0
+    },
+    {
+      "p": "11.00,1,16777215,[qq]",
+      "m": "重刷完第一季来看第二季！",
+      "cid": 216,
+      "t": 11
+    }
+  ]
+}
+```
+
+- `videoDuration`（integer，秒）：仅在传 `duration=true` 时返回。
+- `p`（string，固定 4 段逗号分隔）：`"<时间秒>,<模式>,<十进制RGB颜色>,<来源标识>"`。实测模式含 `1`（滚动）、`5`（顶部），也可能出现 `4`（底部）等标准模式；颜色如 `16777215`（`#FFFFFF`）；来源标识如 `[qq]`。
+- `m`（string）：弹幕正文；部分上游来源会附带 `\u200a` 等细空格及热度/点赞后缀（如 `♡73`）。
+- `cid`（integer）：弹幕序号/ID。
+- `t`（number）：时间（秒），**实测同时包含 `int` 与 `float`**，客户端解码应使用 `Double`。
+- **体积提示**：热门剧集单集弹幕可达数万条（实测 42,304 条 ≈ `4.0 MB` JSON / `3.6 MB` XML），服务端上限 `16 MiB`。
+- `format=xml`（`Content-Type: application/xml`）：返回 B 站风格 XML，`<d p>` 为 8 段逗号分隔（`"时间,模式,字号,颜色,时间戳,池,来源,cid"`）：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?><i><chatserver>chat.bilibili.com</chatserver><chatid>0</chatid><mission>0</mission><maxlimit>42304</maxlimit><state>0</state><real_name>0</real_name><source>k-v</source><d p="0.00000,1,25,16777215,0,0,[qq],1">五竹 x 2</d>...</i>
+```
+
+- `segmentflag=true`：在实测常规剧集 `comment/{id}` 与 `comment?url=` 上仍返回全量 `comments`，未返回分片清单。
+
+#### (6) `GET /v1/danmu/api/v2/comment?url=...`
+
+与 `comment/{commentId}` 不同，JSON 响应**多出** `errorCode` / `success` / `errorMessage` 外壳，其余 `count`、`comments` 字段一致：
+
+```json
+{
+  "errorCode": 0,
+  "success": true,
+  "errorMessage": "",
+  "count": 42304,
+  "comments": [
+    { "p": "0.00,1,16777215,[qq]", "m": "示例弹幕", "cid": 1, "t": 0 }
+  ]
+}
+```
+
+#### (7) `POST /v1/danmu/api/v2/segmentcomment`
+
+用于请求上游分片弹幕（可选 Query：`format`）。实测传入空 JSON 对象 `{}` 时上游返回 `502`；常规剧集未返回分片索引清单时客户端应直接使用 `GET /v1/danmu/api/v2/comment/{commentId}` 拉取全量弹幕。
+
+> 已下线路由：`fongmi/danmaku`（因上游响应 `url` 字段会泄露上游域名与 `token`，已从白名单移除，调用返回 `403 ERR_PATH_NOT_ALLOWED`）。
+
+### 6.3 上游错误映射
+
+| 上游情况 | Relay 响应 |
+| --- | --- |
+| `404` | `404 ERR_NOT_FOUND`（GET 路径经缓存层负缓存 5 分钟） |
+| `429` | `429 ERR_RATE_LIMITED`，透传上游 `Retry-After`（并使该上游进入 30s 冷却并尝试备用上游） |
+| 超时 | `504 ERR_UPSTREAM_UNAVAILABLE` |
+| 响应体超过 `16 MiB` 或其它非 2xx / 网络错误 | `502 ERR_UPSTREAM_UNAVAILABLE` |
+
+---
+
+## 7. 限流
 
 | 维度 | 覆盖路由 | 默认上限 | 配置项 |
 | --- | --- | --- | --- |
-| API 限流器 | `/v1/tmdb/*`、`/v1/imdb/*` | 120 次 / 60 秒 | `RATE_LIMIT_API`、`RATE_LIMIT_WINDOW_SECONDS` |
+| API 限流器 | `/v1/tmdb/*`、`/v1/imdb/*`、`/v1/danmu/*` | 120 次 / 60 秒 | `RATE_LIMIT_API`、`RATE_LIMIT_WINDOW_SECONDS` |
 | 图片限流器 | `/v1/img/*` | 300 次 / 60 秒 | `RATE_LIMIT_IMG`、`RATE_LIMIT_WINDOW_SECONDS` |
 
 - 同时按 `ip:<客户端IP>` 与 `cid:<X-Kinelum-Client-Id>` 两个 key 计数，任一超限即返回 `429 ERR_RATE_LIMITED` 并附带 `Retry-After`（剩余秒数）。
 - 客户端 IP 默认取 TCP 对端地址；当 `TRUST_PROXY=true` 时依次信任 `CF-Connecting-IP`、`X-Forwarded-For` 的首个地址。
-- 上游 TMDB 返回 429 时，JSON 路由同样返回 `429 ERR_RATE_LIMITED`（`Retry-After` 来自上游）。
+- 上游 TMDB 或 `danmu_api` 返回 429 时，对应路由同样返回 `429 ERR_RATE_LIMITED`（`Retry-After` 来自上游）。
 
 ---
 
-## 7. 与 API 行为相关的配置项
+## 8. 与 API 行为相关的配置项
 
 完整配置见 [`README.md`](../README.md)。以下配置直接影响 API 行为：
 
@@ -409,7 +659,7 @@ GET /v1/imdb/ratings?ids=tt0111161,tt0068646,...
 | --- | --- | --- |
 | `MAX_URL_LENGTH` | `2048` | API 请求 URI 长度上限，超出返回 `414 ERR_URL_TOO_LONG` |
 | `MAX_TIMESTAMP_SKEW_SECONDS` | `60` | 签名时间窗（±秒） |
-| `RATE_LIMIT_API` | `120` | JSON/IMDb API 每窗口限流 |
+| `RATE_LIMIT_API` | `120` | TMDB/IMDb/弹幕 API 每窗口限流 |
 | `RATE_LIMIT_IMG` | `300` | 图片接口每窗口限流 |
 | `RATE_LIMIT_WINDOW_SECONDS` | `60` | 限流窗口秒数 |
 | `TRUST_PROXY` | `false` | 是否信任代理 IP 头 |
@@ -420,10 +670,13 @@ GET /v1/imdb/ratings?ids=tt0111161,tt0068646,...
 | `UPSTREAM_TIMEOUT_SECONDS` | `10` | 上游 TMDB 请求超时 |
 | `IMDB_RATINGS_ENABLED` | `true` | 是否启用 `/v1/imdb/*` 路由与数据集加载 |
 | `IMDB_RATINGS_REFRESH_HOURS` | `24` | IMDb 数据集刷新间隔（小时） |
+| `DANMU_API_UPSTREAMS` | 空 | `danmu_api` 上游列表（留空关闭 `/v1/danmu/*`，返回 `503`） |
+| `DANMU_API_TOKEN` | 空 | 上游条目未携带 token 时的默认 token |
+| `DANMU_API_TIMEOUT_SECONDS` | `30` | 单次 `danmu_api` 上游请求超时（秒） |
 
 ---
 
-## 8. 合规声明
+## 9. 合规声明
 
 > This product uses the TMDB API but is not endorsed or certified by TMDB.
 

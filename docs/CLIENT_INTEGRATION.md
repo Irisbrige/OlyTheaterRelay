@@ -191,21 +191,29 @@ nonisolated enum RelayRequestSigner {
 
 ## 7. danmu_api 中继
 
-所有 `/v1/danmu/*` 请求使用与 `/v1/tmdb/*` 相同的签名协议（时间窗 + HMAC-SHA256 + 一次性 Nonce）与限流。`danmu_api` 的 `TOKEN` 由中继在服务端按上游注入，客户端无需携带。
+所有 `/v1/danmu/*` 请求使用与 `/v1/tmdb/*` 相同的签名协议（时间窗 + HMAC-SHA256 + 一次性 Nonce）与 API 限流器（默认 120 次 / 60 秒）。`danmu_api` 的 `TOKEN` 由中继在服务端按上游注入，客户端无需携带。完整请求/响应示例与实测字段定义见 [`API.md` 第 6 节](API.md#6-danmu_api-弹幕中继-api)。
 
-| 方法与路由 | 说明 |
-| --- | --- |
-| `GET /v1/danmu/api/v2/search/anime?keyword=...` | 关键词搜索动漫 |
-| `GET /v1/danmu/api/v2/search/episodes?keyword=...`（或 `anime=...`） | 搜索剧集 |
-| `GET /v1/danmu/api/v2/bangumi/{animeId}` | 动漫详情 |
-| `GET /v1/danmu/api/v2/comment/{commentId}?format=json&duration=true` | 获取弹幕 |
-| `GET /v1/danmu/api/v2/comment?url=...&format=json` | 通过视频 URL 获取弹幕 |
-| `GET /v1/danmu/api/v2/fongmi/danmaku?name=...&episode=...` | FengMi 弹幕接口 |
-| `POST /v1/danmu/api/v2/match` | 自动匹配（JSON 请求体） |
-| `POST /v1/danmu/api/v2/segmentcomment?format=json` | 分片弹幕（JSON 请求体） |
-| `POST /v1/danmu/api/v2/fongmi/danmaku` | FengMi 弹幕接口 POST 形式 |
+| 方法与路由 | 允许的 Query 参数 | 说明 |
+| --- | --- | --- |
+| `GET /v1/danmu/api/v2/search/anime` | `keyword`（必填） | 关键词搜索作品 |
+| `GET /v1/danmu/api/v2/search/episodes` | `keyword`, `anime`（至少其一） | 搜索剧集 |
+| `GET /v1/danmu/api/v2/bangumi/{animeId}` | 无 | 作品详情与分集列表（ID 匹配 `^\d{1,12}$`） |
+| `GET /v1/danmu/api/v2/comment/{commentId}` | `format`, `duration`, `segmentflag` | 获取弹幕（ID 匹配 `^\d{1,12}$`） |
+| `GET /v1/danmu/api/v2/comment` | `url`（必填）, `format`, `duration`, `segmentflag` | 通过视频 URL 获取弹幕 |
+| `POST /v1/danmu/api/v2/match` | 无 | 自动匹配（JSON 请求体） |
+| `POST /v1/danmu/api/v2/segmentcomment` | `format` | 分片弹幕（JSON 请求体） |
 
-- 路径剥离 `/v1/danmu` 前缀后原样透传到上游 `danmu_api`；未在白名单内的路径返回 `403 ERR_PATH_NOT_ALLOWED`。
-- 签名规范串的 `HTTP_METHOD` 使用实际方法（`GET` 或 `POST`）；POST 请求体不参与签名，请求体上限 1 MiB。
-- GET 响应经中继缓存（搜索 15 分钟、详情 12 小时、弹幕 6 小时），POST 不缓存（`X-Kinelum-Cache: BYPASS`）。
+客户端实现要点（基于线上 `danmu_api` 实测）：
+- 路径剥离 `/v1/danmu` 前缀后原样透传到上游 `danmu_api`；未在白名单内的路径或**方法与路由不匹配**均返回 `403 ERR_PATH_NOT_ALLOWED`；缺失必填参数返回 `400 ERR_BAD_REQUEST`。
+- 签名规范串的 `HTTP_METHOD` 使用实际方法（`GET` 或 `POST`）；POST 请求体不参与签名，请求体上限 `1 MiB`；上游响应体上限 `16 MiB`。
+- 常见官方参数 `withRelated`、`chConvert`、`from` 不在白名单内，会被 Relay 静默丢弃；`duration` 与 `segmentflag` 仅接受 `"true"` / `"false"`。
+- 超时预算：服务端单次上游超时默认 `30s`（多上游主备切换总预算更长），客户端对 `/v1/danmu/*` 建议单独设置 ≥ `35s` 超时（高于目录接口的 `15s`），并始终异步加载、失败静默降级以免阻塞起播。
+- 解码避坑：
+  - `GET /v1/danmu/api/v2/comment/{id}` JSON **不含** `errorCode`/`success`/`errorMessage` 外壳（仅 `count`、`comments` 与可选 `videoDuration`），而 `GET /v1/danmu/api/v2/comment?url=` **包含**该外壳；
+  - `comments[].t` 同时出现 `int` 与 `float`，应按 `Double` 解码；`bangumi.episodes[].episodeNumber` 为 `String`；
+  - `POST /v1/danmu/api/v2/match` 对不存在的文件名仍可能返回 `isMatched: true`（`animeId: 0`、`typeDescription: "链接解析"`），客户端须过滤该假匹配；
+  - 单集热门剧弹幕可达数万条（实测 ~`4 MB` JSON），解码与排布务必在后台线程执行；
+  - `fongmi/danmaku` 因上游响应会暴露 `danmu_api` 真实域名与 `token`，已在 Relay 侧下线（调用返回 `403 ERR_PATH_NOT_ALLOWED`）。
+- `/health` 已新增 `danmu` 字段：`{"enabled": true, "upstreams": 1}`，客户端可用于提前探测弹幕功能是否启用。
+- GET 响应经中继缓存（搜索 15 分钟、详情 12 小时、弹幕 6 小时，支持 SWR），POST 不缓存（`X-Kinelum-Cache: BYPASS`）。
 - 多上游按配置顺序主备切换；全部失败返回 `502`/`504 ERR_UPSTREAM_UNAVAILABLE`，上游限流返回 `429 ERR_RATE_LIMITED`。

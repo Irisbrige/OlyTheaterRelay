@@ -222,7 +222,7 @@ sudo journalctl -u kinelum-relay -n 50 --no-pager
 - `baseURL` 仅允许 `http://` 或 `https://`，尾部 `/` 自动去除；`token` 仅允许 `[A-Za-z0-9._-]`，在服务端以 `/{token}/api/v2/...` 路径前缀注入，客户端无需携带；日志不会打印 token。
 - 示例：`DANMU_API_UPSTREAMS=https://danmu-api-one-dusky.vercel.app|你的token,https://danmu-b.example.com|tokenB`。
 - 失败上游（网络错误、超时、401/403、5xx）进入 30 秒冷却，期间自动切换下一个上游；全部上游失败返回 `502`/`504 ERR_UPSTREAM_UNAVAILABLE`。
-- GET 响应经 JSON 缓存（搜索 15 分钟、详情 12 小时、弹幕 6 小时）；POST（`match`、`segmentcomment`、`fongmi/danmaku`）不缓存，请求体上限 1 MiB。
+- GET 响应经 JSON 缓存（搜索 15 分钟、详情 12 小时、弹幕 6 小时）；POST（`match`、`segmentcomment`）不缓存，请求体上限 1 MiB。
 - 配置非法（URL 协议错误、缺少 token、超时非正整数）时服务启动失败并输出明确错误。
 
 ---
