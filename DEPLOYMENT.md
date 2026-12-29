@@ -211,6 +211,20 @@ sudo journalctl -u kinelum-relay -n 50 --no-pager
 - 本地文件模式不发起网络下载；替换文件后在下个刷新周期（或重启）生效。
 - 数据来源：IMDb 官方数据集（`https://www.imdb.com/interfaces/`），仅限非商业使用。
 
+### 5.7 danmu_api 中继
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `DANMU_API_UPSTREAMS` | 空 | 逗号分隔的上游列表，按顺序主备切换；每项为 `baseURL` 或 `baseURL\|token`；留空则关闭 `/v1/danmu/*`（返回 `503 ERR_DANMU_UNAVAILABLE`） |
+| `DANMU_API_TOKEN` | 空 | 上游条目未携带 token 时的默认 `danmu_api` token |
+| `DANMU_API_TIMEOUT_SECONDS` | `30` | 单次 `danmu_api` 上游请求超时（秒，正整数） |
+
+- `baseURL` 仅允许 `http://` 或 `https://`，尾部 `/` 自动去除；`token` 仅允许 `[A-Za-z0-9._-]`，在服务端以 `/{token}/api/v2/...` 路径前缀注入，客户端无需携带；日志不会打印 token。
+- 示例：`DANMU_API_UPSTREAMS=https://danmu-api-one-dusky.vercel.app|你的token,https://danmu-b.example.com|tokenB`。
+- 失败上游（网络错误、超时、401/403、5xx）进入 30 秒冷却，期间自动切换下一个上游；全部上游失败返回 `502`/`504 ERR_UPSTREAM_UNAVAILABLE`。
+- GET 响应经 JSON 缓存（搜索 15 分钟、详情 12 小时、弹幕 6 小时）；POST（`match`、`segmentcomment`、`fongmi/danmaku`）不缓存，请求体上限 1 MiB。
+- 配置非法（URL 协议错误、缺少 token、超时非正整数）时服务启动失败并输出明确错误。
+
 ---
 
 ## 6. 反向代理与 HTTPS
@@ -296,8 +310,9 @@ sudo ufw enable
 ```bash
 # 服务器本机
 curl -s http://127.0.0.1:8787/health
-# 期望：{"status":"ok","ts":1798118268,"imdb":{"ready":true,"titles":1600000,"updatedAt":1798110000}}
+# 期望：{"status":"ok","ts":1798118268,"imdb":{"ready":true,"titles":1600000,"updatedAt":1798110000},"danmu":{"enabled":true,"upstreams":1}}
 # 首次启动下载/解析完成前 imdb.ready 为 false，属正常现象
+# 未配置 DANMU_API_UPSTREAMS 时 danmu.enabled 为 false、upstreams 为 0，属正常现象
 
 # 外部
 curl -s https://relay.example.com/health
@@ -345,6 +360,45 @@ curl -s -D - \
 # 需要先用上一节方式对 /v1/img/w342/<文件名> 签名
 # 首次 X-Kinelum-Cache: MISS，第二次 HIT-DISK；Cache-Control: public, max-age=2592000, immutable
 ```
+
+### 7.4 danmu_api 中继验证
+
+先确认 `/health` 中 `danmu.enabled` 为 `true`、`danmu.upstreams` 等于配置的上游数量，且启动日志 `server starting` 包含 `"danmu_api_upstreams": N`（不输出 token）。
+
+再按 7.2 的签名方式请求一条 danmu_api 搜索接口（注意 Query 需按 RFC 3986 编码后同时用于请求与签名）：
+
+```bash
+BASE="https://relay.example.com"
+SECRET='替换为 SIGNING_SECRET_CURRENT'
+KEY_ID='v1'
+CLIENT_ID='2c1a9f00-1122-4333-8444-5566778899aa'
+TS=$(date +%s)
+NONCE=$(uuidgen | tr 'A-Z' 'a-z')
+PATH_PART='/v1/danmu/api/v2/search/anime'
+QUERY='keyword=%E7%81%AB%E5%BD%B1%E5%BF%8D%E8%80%85'
+
+CANONICAL=$(printf 'GET\n%s\n%s\n%s\n%s\n%s' "$PATH_PART" "$QUERY" "$TS" "$NONCE" "$CLIENT_ID")
+SIG=$(printf '%s' "$CANONICAL" | openssl dgst -sha256 -hmac "$SECRET" -binary \
+  | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+
+curl -s -D - \
+  -H "X-Kinelum-Key-Id: $KEY_ID" \
+  -H "X-Kinelum-Timestamp: $TS" \
+  -H "X-Kinelum-Nonce: $NONCE" \
+  -H "X-Kinelum-Client-Id: $CLIENT_ID" \
+  -H "X-Kinelum-Signature: $SIG" \
+  "$BASE$PATH_PART?$QUERY"
+```
+
+期望结果：`HTTP 200`，响应头 `X-Kinelum-Cache: MISS`（首次）或 `HIT-MEM`（再次），响应体为 `danmu_api` 返回的 JSON（含 `animes` 数组）。若返回 `502`/`504 ERR_UPSTREAM_UNAVAILABLE`，在服务器上直接验证上游与 token：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' \
+  "https://danmu-api-one-dusky.vercel.app/<TOKEN>/api/v2/search/anime?keyword=test"
+# 期望 200；返回 401 说明 token 错误或缺失
+```
+
+POST 接口（如 `/v1/danmu/api/v2/match`）签名时 `HTTP_METHOD` 使用 `POST`，请求体不参与签名，响应头 `X-Kinelum-Cache` 固定为 `BYPASS`。
 
 ---
 
@@ -413,6 +467,8 @@ curl -s http://127.0.0.1:8787/health
 ```
 
 > 新增 IMDb 评分功能后升级：无数据库/缓存结构迁移，无需新增必填环境变量，替换二进制并重启即可。首次启动会在后台下载 IMDb 数据集，完成前 `/v1/imdb/*` 返回 `503 ERR_IMDB_UNAVAILABLE`；就绪后可观察 `/health` 的 `imdb.ready` 为 `true`，日志出现 `imdb ratings loaded` / `imdb ratings updated`。旧版 `/etc/kinelum-relay/env` 可直接沿用（新配置项见第 5.6 节）。
+>
+> 新增 danmu_api 中继后升级：同样无数据迁移，旧版 env 可直接沿用（不配置 `DANMU_API_UPSTREAMS` 时 `/v1/danmu/*` 返回 `503 ERR_DANMU_UNAVAILABLE`，其余接口不受影响）。要启用时在 `/etc/kinelum-relay/env` 追加 `DANMU_API_UPSTREAMS`（配置项见第 5.7 节），重启后按第 7.4 节验证。
 
 ### 9.2 回滚
 
@@ -458,6 +514,10 @@ sudo systemctl start kinelum-relay
 | 大量 `429 ERR_RATE_LIMITED` | 触发 IP/ClientId 限流或上游 TMDB 429。检查是否有异常重放；必要时调高 `RATE_LIMIT_API` / `RATE_LIMIT_IMG`，并确认 `TRUST_PROXY=true` 时反向代理确实传了 `X-Forwarded-For` |
 | 大量 `502 / 504 ERR_UPSTREAM_UNAVAILABLE` | 服务器无法访问 `api.themoviedb.org` / `image.tmdb.org`。在服务器上测试：`curl -sI https://api.themoviedb.org/3/configuration`；必要时配置服务器出站网络 |
 | `/v1/imdb/*` 返回 `503 ERR_IMDB_UNAVAILABLE` | IMDb 数据集尚未下载/解析完成或功能关闭。检查 `/health` 的 `imdb.ready` 与 `journalctl` 中的 `imdb ratings refresh failed`；确认服务器可访问 `https://datasets.imdbws.com/title.ratings.tsv.gz`（`curl -sI`）；无法出网时设置 `IMDB_RATINGS_ENABLED=false` 或 `IMDB_RATINGS_FILE` 指向本地文件 |
+| `/v1/danmu/*` 返回 `503 ERR_DANMU_UNAVAILABLE` | 未配置 `DANMU_API_UPSTREAMS`（或 env 未生效）。检查 `/health` 的 `danmu.enabled` / `danmu.upstreams`，确认 `/etc/kinelum-relay/env` 已保存并重启服务 |
+| `/v1/danmu/*` 返回 `502` / `504 ERR_UPSTREAM_UNAVAILABLE` | 中继无法访问任何 `danmu_api` 上游或 token 错误。在服务器上直接请求上游验证：`curl -s -o /dev/null -w '%{http_code}\n' "https://<danmu-host>/<TOKEN>/api/v2/search/anime?keyword=test"`（200 正常，401 表示 token 错）；检查 `journalctl -u kinelum-relay` 中 `danmu upstream failed/bad status` 日志（仅含上游序号、主机、原因/状态，不含 token）；必要时调高 `DANMU_API_TIMEOUT_SECONDS` |
+| 启动失败，日志提示 `DANMU_API_UPSTREAMS entry ... must be an http(s) base URL` / `requires a token` / `token ... is invalid` | `DANMU_API_UPSTREAMS` 格式非法：检查 URL 协议、是否缺少 token（且未设置 `DANMU_API_TOKEN`）、token 是否含非法字符（仅允许 `[A-Za-z0-9._-]`） |
+| `/v1/danmu/*` 返回 `403 ERR_PATH_NOT_ALLOWED` | 路径不在白名单，或方法不匹配（`match`、`segmentcomment` 仅 POST；搜索/详情/弹幕接口仅 GET） |
 | 日志提示 `dataset contains no ratings`、`downloaded dataset contains no ratings` 或 `imdb ratings refresh failed` | 本地文件/下载内容不是有效 TSV（或为空）。删除 `/var/lib/kinelum-relay/imdb/title.ratings.tsv.gz` 后重启重新下载；本地文件模式请检查文件格式与 `kinelum` 用户读权限 |
 | 门户页正常但 API 返回 `403 ERR_PATH_NOT_ALLOWED` | 请求了未在白名单内的路径、非法 ID 或非白名单图片尺寸（如 `original`） |
 | 磁盘持续增长 | 检查 `du -sh /var/lib/kinelum-relay/cache/*`，按需调低 `IMAGE_CACHE_MAX_BYTES` / `DISK_JSON_CACHE_MAX_BYTES` 后重启 |
@@ -473,6 +533,7 @@ sudo systemctl start kinelum-relay
 - [ ] 已启用 HTTPS，App 使用 `https://` 域名
 - [ ] `TRUST_PROXY=true` 仅在确实位于可信反向代理之后时开启
 - [ ] 定期轮换 `SIGNING_SECRET_CURRENT`（使用双密钥流程）
+- [ ] `DANMU_API_TOKEN` 与 `DANMU_API_UPSTREAMS` 内联 token 视为密钥，仅保存在权限 `600` 的 env 文件中，不写入客户端或日志
 - [ ] 服务器启用 NTP，避免客户端因时钟偏差频繁触发重试
 - [ ] 关注 journald 中 `401` / `429` 的异常突增
 
