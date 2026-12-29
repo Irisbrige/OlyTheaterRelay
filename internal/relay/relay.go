@@ -41,10 +41,16 @@ type ServiceError struct {
 
 func (e *ServiceError) Error() string { return e.Code + ": " + e.Message }
 
+// Fetcher fetches a JSON resource from an upstream. Both the TMDB client and
+// the danmu_api multi-upstream client implement it.
+type Fetcher interface {
+	FetchJSON(ctx context.Context, path, query string) (*upstream.JSONResponse, error)
+}
+
 // Config configures a Service.
 type Config struct {
 	Cache           *cache.Store
-	Upstream        *upstream.Client
+	Upstream        Fetcher
 	Now             func() time.Time
 	PersistEnabled  bool
 	UpstreamTimeout time.Duration
@@ -53,7 +59,7 @@ type Config struct {
 // Service serves canonical JSON requests.
 type Service struct {
 	cache           *cache.Store
-	upstream        *upstream.Client
+	upstream        Fetcher
 	now             func() time.Time
 	persistEnabled  bool
 	upstreamTimeout time.Duration

@@ -207,3 +207,7 @@ func TestGetJSONSingleflight(t *testing.T) {
 		t.Fatalf("expected single upstream call, got %d", count.Load())
 	}
 }
+
+func TestUpstreamClientImplementsFetcher(t *testing.T) {
+	var _ Fetcher = (*upstream.Client)(nil)
+}
