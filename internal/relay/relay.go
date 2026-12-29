@@ -51,6 +51,7 @@ type Fetcher interface {
 type Config struct {
 	Cache           *cache.Store
 	Upstream        Fetcher
+	UpstreamName    string
 	Now             func() time.Time
 	PersistEnabled  bool
 	UpstreamTimeout time.Duration
@@ -60,6 +61,7 @@ type Config struct {
 type Service struct {
 	cache           *cache.Store
 	upstream        Fetcher
+	upstreamName    string
 	now             func() time.Time
 	persistEnabled  bool
 	upstreamTimeout time.Duration
@@ -79,9 +81,14 @@ func New(cfg Config) *Service {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
+	upstreamName := cfg.UpstreamName
+	if upstreamName == "" {
+		upstreamName = "TMDB"
+	}
 	return &Service{
 		cache:           cfg.Cache,
 		upstream:        cfg.Upstream,
+		upstreamName:    upstreamName,
 		now:             now,
 		persistEnabled:  cfg.PersistEnabled,
 		upstreamTimeout: timeout,
@@ -161,13 +168,13 @@ func (s *Service) fetchAndStore(creq canonical.CanonicalRequest) *fetchOutcome {
 			return &fetchOutcome{err: &ServiceError{
 				Status:  504,
 				Code:    CodeUpstreamUnavailable,
-				Message: "Upstream TMDB timed out",
+				Message: "Upstream " + s.upstreamName + " timed out",
 			}}
 		}
 		return &fetchOutcome{err: &ServiceError{
 			Status:  502,
 			Code:    CodeUpstreamUnavailable,
-			Message: "Upstream TMDB unavailable",
+			Message: "Upstream " + s.upstreamName + " unavailable",
 		}}
 	}
 
@@ -203,7 +210,7 @@ func (s *Service) fetchAndStore(creq canonical.CanonicalRequest) *fetchOutcome {
 		return &fetchOutcome{err: &ServiceError{
 			Status:     429,
 			Code:       CodeRateLimited,
-			Message:    "Upstream TMDB rate limited",
+			Message:    "Upstream " + s.upstreamName + " rate limited",
 			RetryAfter: resp.RetryAfter,
 		}}
 
@@ -211,7 +218,7 @@ func (s *Service) fetchAndStore(creq canonical.CanonicalRequest) *fetchOutcome {
 		return &fetchOutcome{err: &ServiceError{
 			Status:  502,
 			Code:    CodeUpstreamUnavailable,
-			Message: fmt.Sprintf("Upstream TMDB returned status %d", resp.Status),
+			Message: fmt.Sprintf("Upstream %s returned status %d", s.upstreamName, resp.Status),
 		}}
 	}
 }

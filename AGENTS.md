@@ -71,7 +71,7 @@ DEPLOYMENT.md         部署文档（位于仓库根目录）
 - **缓存键与鉴权解耦**：缓存键由规范化路径 + Query 构造（虚拟域名 `https://cache.kinelum.internal`），与 `X-Kinelum-*` 头、IP、UA 无关。
 - **白名单优先于放行**：未知 Query 参数丢弃；`include_adult` 在支持的路由强制为 `false`；`page` 夹在 `1..500`；图片尺寸仅 `w185/w342/w500/w780/w1280`，禁止 `original`。
 - **诊断响应头**：`X-Kinelum-Cache`（`HIT-MEM` / `HIT-DISK` / `STALE` / `MISS` / `BYPASS`）、`X-Kinelum-Server-Time`、`X-Kinelum-Request-Id`（优先 `CF-Ray`）。
-- **日志安全**：严禁打印 `TMDB_READ_ACCESS_TOKEN`、`SIGNING_SECRET_*`、`Authorization` 头。`.env` / `.dev.vars` / `data/` / `bin/` 已在 `.gitignore`，不要提交。
+- **日志安全**：严禁打印 `TMDB_READ_ACCESS_TOKEN`、`SIGNING_SECRET_*`、`DANMU_API_TOKEN`、`DANMU_API_UPSTREAMS` 中内嵌的上游 token、`Authorization` 头。`.env` / `.dev.vars` / `data/` / `bin/` 已在 `.gitignore`，不要提交。
 - **磁盘写入原子性**：缓存落盘均先写同目录临时文件再 `os.Rename`，失败清理临时文件。
 
 ## 测试约定

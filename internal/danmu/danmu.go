@@ -153,6 +153,11 @@ func (c *Client) Fetch(ctx context.Context, method, path, query string, body []b
 		tried       int
 	)
 	for _, idx := range c.order() {
+		if err := ctx.Err(); err != nil {
+			// The caller's context is already done; do not blame any upstream.
+			allTimeouts = errors.Is(err, context.DeadlineExceeded)
+			break
+		}
 		u := c.upstreams[idx]
 		tried++
 		target := u.BaseURL + "/" + url.PathEscape(u.Token) + path
@@ -179,6 +184,14 @@ func (c *Client) Fetch(ctx context.Context, method, path, query string, body []b
 		}
 		resp, err := c.http.Do(req)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				// Caller cancellation/expiry: attribute the outcome but do not
+				// cool the upstream or try further upstreams with a dead ctx.
+				if !errors.Is(ctxErr, context.DeadlineExceeded) {
+					allTimeouts = false
+				}
+				break
+			}
 			c.markFailed(idx)
 			timedOut := upstream.IsTimeout(err)
 			if !timedOut {
@@ -194,6 +207,12 @@ func (c *Client) Fetch(ctx context.Context, method, path, query string, body []b
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 		resp.Body.Close()
 		if readErr != nil || len(respBody) > maxBodyBytes {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				if !errors.Is(ctxErr, context.DeadlineExceeded) {
+					allTimeouts = false
+				}
+				break
+			}
 			c.markFailed(idx)
 			allTimeouts = false
 			c.logger.Warn("danmu upstream body error", "index", idx, "host", hostOf(u.BaseURL))
@@ -235,7 +254,7 @@ func (c *Client) Fetch(ctx context.Context, method, path, query string, body []b
 	if rateSeen {
 		return Result{Kind: KindRateLimited, Response: &Response{Status: http.StatusTooManyRequests, RetryAfter: rateRetry}}
 	}
-	if tried == 0 {
+	if tried == 0 && ctx.Err() == nil {
 		allTimeouts = false
 	}
 	return Result{Kind: KindUnavailable, TimedOut: allTimeouts}

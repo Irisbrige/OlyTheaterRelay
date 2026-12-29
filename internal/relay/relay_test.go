@@ -1,6 +1,8 @@
 package relay
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -210,4 +212,46 @@ func TestGetJSONSingleflight(t *testing.T) {
 
 func TestUpstreamClientImplementsFetcher(t *testing.T) {
 	var _ Fetcher = (*upstream.Client)(nil)
+}
+
+type errFetcher struct{ err error }
+
+func (f errFetcher) FetchJSON(ctx context.Context, path, query string) (*upstream.JSONResponse, error) {
+	return nil, f.err
+}
+
+func TestUpstreamNameInErrorMessages(t *testing.T) {
+	now := time.Unix(10000, 0)
+	cases := []struct {
+		name     string
+		upstream string
+		err      error
+		wantMsg  string
+		wantCode int
+	}{
+		{"default unavailable", "", errors.New("boom"), "Upstream TMDB unavailable", 502},
+		{"default timeout", "", context.DeadlineExceeded, "Upstream TMDB timed out", 504},
+		{"custom unavailable", "danmu_api", errors.New("boom"), "Upstream danmu_api unavailable", 502},
+		{"custom timeout", "danmu_api", context.DeadlineExceeded, "Upstream danmu_api timed out", 504},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := cache.New(cache.Config{MemMaxBytes: 1 << 20, Now: func() time.Time { return now }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc := New(Config{
+				Cache:          store,
+				Upstream:       errFetcher{err: tc.err},
+				UpstreamName:   tc.upstream,
+				Now:            func() time.Time { return now },
+				PersistEnabled: true,
+			})
+			creq := testCanonical(t, "")
+			_, serr := svc.GetJSON(creq)
+			if serr == nil || serr.Status != tc.wantCode || serr.Message != tc.wantMsg {
+				t.Fatalf("got %+v, want status=%d message=%q", serr, tc.wantCode, tc.wantMsg)
+			}
+		})
+	}
 }

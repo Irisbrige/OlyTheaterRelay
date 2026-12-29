@@ -664,7 +664,18 @@ func TestHealthIMDBStatus(t *testing.T) {
 	}
 }
 
+type danmuEnvOptions struct {
+	clientTimeout time.Duration
+	relayTimeout  time.Duration
+	upstreamName  string
+}
+
 func newDanmuEnv(t *testing.T, logOut io.Writer, handlers ...http.HandlerFunc) *testEnv {
+	t.Helper()
+	return newDanmuEnvWithOptions(t, logOut, danmuEnvOptions{}, handlers...)
+}
+
+func newDanmuEnvWithOptions(t *testing.T, logOut io.Writer, opt danmuEnvOptions, handlers ...http.HandlerFunc) *testEnv {
 	t.Helper()
 	ups := make([]danmu.Upstream, 0, len(handlers))
 	for _, h := range handlers {
@@ -682,10 +693,21 @@ func newDanmuEnv(t *testing.T, logOut io.Writer, handlers ...http.HandlerFunc) *
 		logOut = io.Discard
 	}
 	logger := slog.New(slog.NewTextHandler(logOut, nil))
-	timeout := 2 * time.Second
+	clientTimeout := opt.clientTimeout
+	if clientTimeout <= 0 {
+		clientTimeout = 2 * time.Second
+	}
+	relayTimeout := opt.relayTimeout
+	if relayTimeout <= 0 {
+		relayTimeout = clientTimeout
+	}
+	upstreamName := opt.upstreamName
+	if upstreamName == "" {
+		upstreamName = "danmu_api"
+	}
 	client := danmu.New(danmu.Config{
 		Upstreams: ups,
-		Timeout:   timeout,
+		Timeout:   clientTimeout,
 		Cooldown:  30 * time.Second,
 		Now:       clock,
 		Logger:    logger,
@@ -693,9 +715,10 @@ func newDanmuEnv(t *testing.T, logOut io.Writer, handlers ...http.HandlerFunc) *
 	danmuRelay := relay.New(relay.Config{
 		Cache:           store,
 		Upstream:        client,
+		UpstreamName:    upstreamName,
 		Now:             clock,
 		PersistEnabled:  true,
-		UpstreamTimeout: timeout,
+		UpstreamTimeout: relayTimeout,
 	})
 	authn := auth.New(auth.Config{
 		Keys:           []auth.Key{{ID: "v1", Secret: testSecret}},
@@ -792,6 +815,61 @@ func TestDanmuFailoverAndCooldown(t *testing.T) {
 	}
 }
 
+func TestDanmuTimeoutFailoverAndCooldown(t *testing.T) {
+	var calls1, calls2 atomic.Int32
+	env := newDanmuEnvWithOptions(t, nil, danmuEnvOptions{
+		clientTimeout: 300 * time.Millisecond,
+		relayTimeout:  900 * time.Millisecond,
+	},
+		func(w http.ResponseWriter, r *http.Request) {
+			calls1.Add(1)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+			}
+		},
+		func(w http.ResponseWriter, r *http.Request) {
+			calls2.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"errorCode":0,"success":true}`))
+		},
+	)
+
+	w := env.get("/v1/danmu/api/v2/bangumi/6220814")
+	if w.Code != 200 || w.Header().Get("X-Kinelum-Cache") != relay.CacheMiss {
+		t.Fatalf("timeout failover request: %d cache=%s body=%s", w.Code, w.Header().Get("X-Kinelum-Cache"), w.Body.String())
+	}
+	if calls1.Load() != 1 || calls2.Load() != 1 {
+		t.Fatalf("calls = %d/%d, want 1/1", calls1.Load(), calls2.Load())
+	}
+
+	// Primary timed out and is cooling: second request goes straight to backup.
+	w = env.get("/v1/danmu/api/v2/bangumi/123")
+	if w.Code != 200 || calls1.Load() != 1 || calls2.Load() != 2 {
+		t.Fatalf("cooling request: code=%d calls=%d/%d", w.Code, calls1.Load(), calls2.Load())
+	}
+}
+
+func TestDanmuNonceReplay(t *testing.T) {
+	env := newDanmuEnv(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"errorCode":0,"success":true}`))
+	})
+
+	nonce := nextNonce()
+	r := httptest.NewRequest(http.MethodGet, "/v1/danmu/api/v2/bangumi/1", nil)
+	env.sign(r, *env.now, nonce)
+	if w := env.do(r); w.Code != 200 {
+		t.Fatalf("first signed request failed: %d %s", w.Code, w.Body.String())
+	}
+	r = httptest.NewRequest(http.MethodGet, "/v1/danmu/api/v2/bangumi/1", nil)
+	env.sign(r, *env.now, nonce)
+	w := env.do(r)
+	if w.Code != 401 || decodeError(t, w).Error.Code != auth.CodeNonceReplayed {
+		t.Fatalf("replay should 401: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestDanmuPOSTMatchAndBodyLimit(t *testing.T) {
 	var gotMethod, gotPath, gotBody, gotCT string
 	env := newDanmuEnv(t, nil, func(w http.ResponseWriter, r *http.Request) {
@@ -810,6 +888,17 @@ func TestDanmuPOSTMatchAndBodyLimit(t *testing.T) {
 	}
 	if gotMethod != "POST" || gotPath != "/dtok/api/v2/match" || gotBody != `{"fileName":"火影忍者 S01E01"}` || gotCT != "application/json" {
 		t.Fatalf("upstream got method=%q path=%q body=%q ct=%q", gotMethod, gotPath, gotBody, gotCT)
+	}
+
+	// JSON media types (including +json with parameters) pass through unchanged.
+	w = env.post("/v1/danmu/api/v2/match", "Application/Problem+JSON; charset=utf-8", []byte(`{}`))
+	if w.Code != 200 || gotCT != "Application/Problem+JSON; charset=utf-8" {
+		t.Fatalf("json suffix ct: code=%d ct=%q", w.Code, gotCT)
+	}
+	// Non-JSON content types fall back to application/json.
+	w = env.post("/v1/danmu/api/v2/match", "text/plain", []byte(`{}`))
+	if w.Code != 200 || gotCT != "application/json" {
+		t.Fatalf("non-json ct should default: code=%d ct=%q", w.Code, gotCT)
 	}
 
 	// Request body over 1 MiB -> 400.
@@ -904,6 +993,9 @@ func TestDanmuUpstreamErrorsAndTokenLogSafety(t *testing.T) {
 	w := env.get("/v1/danmu/api/v2/bangumi/1")
 	if w.Code != 502 || decodeError(t, w).Error.Code != CodeUpstreamUnavailable {
 		t.Fatalf("all 500 should 502: %d %s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "TMDB") || !strings.Contains(w.Body.String(), "danmu_api") {
+		t.Fatalf("502 message should name danmu_api, got: %s", w.Body.String())
 	}
 	if strings.Contains(logBuf.String(), "dtok") {
 		t.Fatalf("token leaked into logs: %s", logBuf.String())

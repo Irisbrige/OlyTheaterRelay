@@ -95,11 +95,21 @@ func run() error {
 			Timeout:   danmuTimeout,
 			Logger:    logger,
 		})
+		// Total budget must cover every upstream's per-request timeout so a
+		// hanging primary does not starve failover to the backup.
+		danmuRelayTimeout := danmuTimeout * time.Duration(len(ups))
+		if danmuRelayTimeout > 110*time.Second {
+			danmuRelayTimeout = 110 * time.Second
+		}
+		if danmuRelayTimeout < danmuTimeout {
+			danmuRelayTimeout = danmuTimeout
+		}
 		danmuRelay = relay.New(relay.Config{
 			Cache:           store,
 			Upstream:        danmuClient,
+			UpstreamName:    "danmu_api",
 			PersistEnabled:  cfg.KVCacheEnabled,
-			UpstreamTimeout: danmuTimeout,
+			UpstreamTimeout: danmuRelayTimeout,
 		})
 	}
 

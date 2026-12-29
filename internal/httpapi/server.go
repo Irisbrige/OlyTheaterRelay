@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -400,7 +401,11 @@ func (s *Server) serveDanmu(w http.ResponseWriter, r *http.Request, route canoni
 			s.writeError(w, http.StatusBadRequest, CodeBadRequest, "Request body is too large or unreadable", 0)
 			return
 		}
-		res := s.cfg.Danmu.Fetch(r.Context(), http.MethodPost, dc.UpstreamPath, dc.Query, body, r.Header.Get("Content-Type"))
+		ct := r.Header.Get("Content-Type")
+		if !isJSONContentType(ct) {
+			ct = "application/json"
+		}
+		res := s.cfg.Danmu.Fetch(r.Context(), http.MethodPost, dc.UpstreamPath, dc.Query, body, ct)
 		s.writeDanmuResult(w, res)
 		return
 	}
@@ -668,4 +673,15 @@ func requestID(r *http.Request) string {
 		return strconv.FormatInt(time.Now().UnixNano(), 16)
 	}
 	return hex.EncodeToString(b[:])
+}
+
+// isJSONContentType reports whether ct is a JSON media type
+// (application/json or *+json), ignoring parameters and case.
+func isJSONContentType(ct string) bool {
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return false
+	}
+	mediaType = strings.ToLower(mediaType)
+	return mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")
 }

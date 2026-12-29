@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -233,6 +234,95 @@ func TestFetchPOSTBodyAndNoTokenInLogs(t *testing.T) {
 	if strings.Contains(logBuf.String(), "super-secret-token") {
 		t.Fatalf("token leaked into logs: %s", logBuf.String())
 	}
+}
+
+func TestCallerContextDoesNotCoolUpstream(t *testing.T) {
+	var calls1, calls2 atomic.Int32
+	s1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls1.Add(1)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(200 * time.Millisecond):
+		}
+		w.Write([]byte(`{"from":"primary"}`))
+	}))
+	defer s1.Close()
+	s2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls2.Add(1)
+		w.Write([]byte(`{"from":"backup"}`))
+	}))
+	defer s2.Close()
+	now := time.Unix(10000, 0)
+	c := newClient(t, &now, nil,
+		Upstream{BaseURL: s1.URL, Token: "t1"},
+		Upstream{BaseURL: s2.URL, Token: "t2"},
+	)
+
+	// Parent deadline expires during the primary attempt: no upstream cooling,
+	// backup is not tried with the dead context.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	res := c.Fetch(ctx, http.MethodGet, "/api/v2/bangumi/1", "", nil, "")
+	if res.Kind != KindUnavailable || !res.TimedOut {
+		t.Fatalf("expired ctx result = %+v", res)
+	}
+	if calls1.Load() != 1 || calls2.Load() != 0 {
+		t.Fatalf("expired ctx calls = %d/%d, want 1/0", calls1.Load(), calls2.Load())
+	}
+
+	// A fresh context still tries the primary first and succeeds.
+	res = c.Fetch(context.Background(), http.MethodGet, "/api/v2/bangumi/2", "", nil, "")
+	if res.Kind != KindOK || string(res.Response.Body) != `{"from":"primary"}` {
+		t.Fatalf("fresh ctx result = %+v", res)
+	}
+	if calls1.Load() != 2 || calls2.Load() != 0 {
+		t.Fatalf("fresh ctx calls = %d/%d, want 2/0", calls1.Load(), calls2.Load())
+	}
+
+	// Pre-canceled context does not touch any upstream or cool it.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	cancel2()
+	res = c.Fetch(ctx2, http.MethodGet, "/api/v2/bangumi/3", "", nil, "")
+	if res.Kind != KindUnavailable || res.TimedOut {
+		t.Fatalf("canceled ctx result = %+v", res)
+	}
+	if calls1.Load() != 2 || calls2.Load() != 0 {
+		t.Fatalf("canceled ctx calls = %d/%d, want 2/0", calls1.Load(), calls2.Load())
+	}
+	res = c.Fetch(context.Background(), http.MethodGet, "/api/v2/bangumi/4", "", nil, "")
+	if res.Kind != KindOK || calls1.Load() != 3 || calls2.Load() != 0 {
+		t.Fatalf("post-cancel result = %+v calls=%d/%d", res, calls1.Load(), calls2.Load())
+	}
+}
+
+func TestConcurrentFetch(t *testing.T) {
+	s1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer s1.Close()
+	s2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer s2.Close()
+	now := time.Unix(10000, 0)
+	c := newClient(t, &now, nil,
+		Upstream{BaseURL: s1.URL, Token: "t1"},
+		Upstream{BaseURL: s2.URL, Token: "t2"},
+	)
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			res := c.Fetch(context.Background(), http.MethodGet, "/api/v2/bangumi/1", "", nil, "")
+			if res.Kind != KindOK || string(res.Response.Body) != `{"ok":true}` {
+				t.Errorf("goroutine %d: %+v", i, res)
+			}
+		}(i)
+	}
+	wg.Wait()
 }
 
 func TestFetchJSONMapping(t *testing.T) {
