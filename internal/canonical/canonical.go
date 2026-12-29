@@ -22,6 +22,9 @@ const (
 	CategoryDetail
 	CategorySeason
 	CategorySearch
+	CategoryDanmuSearch
+	CategoryDanmuDetail
+	CategoryDanmuComment
 )
 
 // Route describes a validated /v1/tmdb/* request path.
@@ -507,6 +510,12 @@ func PolicyFor(r Route, page int) Policy {
 		return Policy{FreshSeconds: 12 * hour, StaleSeconds: 3*day + 6*hour, Persist: true}
 	case CategorySearch:
 		return Policy{FreshSeconds: 15 * min, StaleSeconds: 25 * min, Persist: false}
+	case CategoryDanmuSearch:
+		return Policy{FreshSeconds: 15 * min, StaleSeconds: 25 * min, Persist: false}
+	case CategoryDanmuDetail:
+		return Policy{FreshSeconds: 12 * hour, StaleSeconds: 3 * day, Persist: true}
+	case CategoryDanmuComment:
+		return Policy{FreshSeconds: 6 * hour, StaleSeconds: day, Persist: true}
 	}
 	return Policy{FreshSeconds: 15 * min, StaleSeconds: 25 * min, Persist: false}
 }
