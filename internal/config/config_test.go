@@ -78,6 +78,52 @@ func TestFromLookupDefaultsAndRequired(t *testing.T) {
 	})); err == nil {
 		t.Fatal("expected error when previous key id equals current")
 	}
+
+	cfg, err = FromLookup(lookupFrom(map[string]string{
+		"TMDB_READ_ACCESS_TOKEN": "tok",
+		"SIGNING_SECRET_CURRENT": "sec",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.DanmuAPIUpstreams) != 0 || cfg.DanmuAPITimeoutSeconds != 30 {
+		t.Fatalf("unexpected danmu defaults: %+v", cfg)
+	}
+
+	cfg, err = FromLookup(lookupFrom(map[string]string{
+		"TMDB_READ_ACCESS_TOKEN":    "tok",
+		"SIGNING_SECRET_CURRENT":    "sec",
+		"DANMU_API_TOKEN":           "fallback-tok",
+		"DANMU_API_TIMEOUT_SECONDS": "45",
+		"DANMU_API_UPSTREAMS":       "https://danmu-a.vercel.app/, https://danmu-b.example.com|tokenB, https://danmu-a.vercel.app|dup",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DanmuAPITimeoutSeconds != 45 {
+		t.Fatalf("danmu timeout = %d", cfg.DanmuAPITimeoutSeconds)
+	}
+	if len(cfg.DanmuAPIUpstreams) != 2 {
+		t.Fatalf("danmu upstreams = %+v", cfg.DanmuAPIUpstreams)
+	}
+	if cfg.DanmuAPIUpstreams[0].BaseURL != "https://danmu-a.vercel.app" || cfg.DanmuAPIUpstreams[0].Token != "fallback-tok" {
+		t.Fatalf("upstream[0] = %+v", cfg.DanmuAPIUpstreams[0])
+	}
+	if cfg.DanmuAPIUpstreams[1].BaseURL != "https://danmu-b.example.com" || cfg.DanmuAPIUpstreams[1].Token != "tokenB" {
+		t.Fatalf("upstream[1] = %+v", cfg.DanmuAPIUpstreams[1])
+	}
+
+	for _, bad := range []map[string]string{
+		{"TMDB_READ_ACCESS_TOKEN": "tok", "SIGNING_SECRET_CURRENT": "sec", "DANMU_API_UPSTREAMS": "ftp://x.example.com|tok"},
+		{"TMDB_READ_ACCESS_TOKEN": "tok", "SIGNING_SECRET_CURRENT": "sec", "DANMU_API_UPSTREAMS": "https://x.example.com"},
+		{"TMDB_READ_ACCESS_TOKEN": "tok", "SIGNING_SECRET_CURRENT": "sec", "DANMU_API_UPSTREAMS": "https://x.example.com|bad token"},
+		{"TMDB_READ_ACCESS_TOKEN": "tok", "SIGNING_SECRET_CURRENT": "sec", "DANMU_API_UPSTREAMS": "https://x.example.com|tok", "DANMU_API_TIMEOUT_SECONDS": "0"},
+		{"TMDB_READ_ACCESS_TOKEN": "tok", "SIGNING_SECRET_CURRENT": "sec", "DANMU_API_UPSTREAMS": "https://x.example.com|tok", "DANMU_API_TIMEOUT_SECONDS": "abc"},
+	} {
+		if _, err := FromLookup(lookupFrom(bad)); err == nil {
+			t.Fatalf("expected error for %v", bad)
+		}
+	}
 }
 
 func TestLoadEnvFile(t *testing.T) {

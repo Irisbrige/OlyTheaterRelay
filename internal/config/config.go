@@ -6,10 +6,18 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+// DanmuUpstream is one configured danmu_api service address.
+type DanmuUpstream struct {
+	BaseURL string
+	Token   string
+}
 
 // Config holds all runtime settings.
 type Config struct {
@@ -39,6 +47,8 @@ type Config struct {
 	IMDBRatingsURL          string
 	IMDBRatingsFile         string
 	IMDBRatingsRefreshHours int64
+	DanmuAPIUpstreams       []DanmuUpstream
+	DanmuAPITimeoutSeconds  int64
 }
 
 // LookupFunc matches os.LookupEnv.
@@ -96,6 +106,11 @@ func FromLookup(lookup LookupFunc) (Config, error) {
 		IMDBRatingsURL:        get("IMDB_RATINGS_URL", "https://datasets.imdbws.com/title.ratings.tsv.gz"),
 		IMDBRatingsFile:       get("IMDB_RATINGS_FILE", ""),
 	}
+	danmuUpstreams, err := parseDanmuUpstreams(get("DANMU_API_UPSTREAMS", ""), get("DANMU_API_TOKEN", ""))
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.DanmuAPIUpstreams = danmuUpstreams
 	if cfg.TMDBToken == "" {
 		return Config{}, errors.New("TMDB_READ_ACCESS_TOKEN is required")
 	}
@@ -109,7 +124,6 @@ func FromLookup(lookup LookupFunc) (Config, error) {
 		return Config{}, errors.New("SIGNING_KEY_ID_PREVIOUS must differ from SIGNING_KEY_ID_CURRENT")
 	}
 
-	var err error
 	if cfg.MaxTimestampSkewSeconds, err = getInt("MAX_TIMESTAMP_SKEW_SECONDS", 60); err != nil {
 		return Config{}, err
 	}
@@ -154,6 +168,9 @@ func FromLookup(lookup LookupFunc) (Config, error) {
 	if cfg.IMDBRatingsRefreshHours, err = getInt("IMDB_RATINGS_REFRESH_HOURS", 24); err != nil {
 		return Config{}, err
 	}
+	if cfg.DanmuAPITimeoutSeconds, err = getInt("DANMU_API_TIMEOUT_SECONDS", 30); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
 }
 
@@ -195,4 +212,51 @@ func LoadEnvFile(path string) error {
 		}
 	}
 	return sc.Err()
+}
+
+var danmuTokenRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+
+// parseDanmuUpstreams parses the comma-separated DANMU_API_UPSTREAMS value.
+// Each entry is "baseURL" or "baseURL|token"; entries without a token fall
+// back to defaultToken. Order is preserved and duplicate base URLs keep the
+// first occurrence.
+func parseDanmuUpstreams(raw, defaultToken string) ([]DanmuUpstream, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	seen := make(map[string]struct{})
+	var out []DanmuUpstream
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		base, token, hasToken := strings.Cut(item, "|")
+		base = strings.TrimRight(strings.TrimSpace(base), "/")
+		u, err := url.Parse(base)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+			return nil, fmt.Errorf("DANMU_API_UPSTREAMS entry %q must be an http(s) base URL", base)
+		}
+		if hasToken {
+			token = strings.TrimSpace(token)
+		} else {
+			token = ""
+		}
+		if token == "" {
+			token = defaultToken
+		}
+		if token == "" {
+			return nil, fmt.Errorf("DANMU_API_UPSTREAMS entry %q requires a token", base)
+		}
+		if !danmuTokenRe.MatchString(token) {
+			return nil, fmt.Errorf("DANMU_API_UPSTREAMS token for %q is invalid", base)
+		}
+		if _, dup := seen[base]; dup {
+			continue
+		}
+		seen[base] = struct{}{}
+		out = append(out, DanmuUpstream{BaseURL: base, Token: token})
+	}
+	return out, nil
 }
