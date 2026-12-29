@@ -90,7 +90,7 @@
       <div class="section-head">
         <p class="section-kicker">02 — Signing</p>
         <h2>请求签名协议</h2>
-        <p class="section-lede">所有 <code>/v1/tmdb/*</code>、<code>/v1/img/*</code> 与 <code>/v1/imdb/*</code> 请求必须携带以下 5 个请求头。</p>
+        <p class="section-lede">所有 <code>/v1/tmdb/*</code>、<code>/v1/img/*</code>、<code>/v1/imdb/*</code> 与 <code>/v1/danmu/*</code> 请求必须携带以下 5 个请求头。</p>
       </div>
 
       <div class="table-wrap">
@@ -237,7 +237,7 @@ append_to_response=credits%2Cimages%2Cvideos&amp;language=zh-CN
       <div class="section-head">
         <p class="section-kicker">03 — Routes</p>
         <h2>接口目录</h2>
-        <p class="section-lede">仅开放只读 <code>GET</code> 接口；其余方法返回 <code>405</code>，未在白名单内的路径返回 <code>403</code>。</p>
+        <p class="section-lede">除 <code>/v1/danmu/*</code> 支持白名单内 <code>POST</code> 外，其余仅开放 <code>GET</code>；其余方法返回 <code>405</code>，未在白名单内的路径返回 <code>403</code>。</p>
       </div>
 
       <div class="table-wrap">
@@ -262,6 +262,10 @@ append_to_response=credits%2Cimages%2Cvideos&amp;language=zh-CN
             <tr><td><code>GET /v1/tmdb/find/{external_id}</code></td><td><code>/3/find/{external_id}</code></td><td>IMDb ID 反查 TMDB ID</td></tr>
             <tr><td><code>GET /v1/imdb/ratings/{tconst}</code></td><td>IMDb 数据集（内存索引）</td><td>单个 IMDb ID 评分与票数</td></tr>
             <tr><td><code>GET /v1/imdb/ratings?ids=tt...,tt...</code></td><td>IMDb 数据集（内存索引）</td><td>批量查询，最多 100 个唯一 ID</td></tr>
+            <tr><td><code>GET /v1/danmu/api/v2/search/anime</code></td><td>danmu_api 上游</td><td>关键词搜索动漫</td></tr>
+            <tr><td><code>GET /v1/danmu/api/v2/bangumi/{id}</code></td><td>danmu_api 上游</td><td>动漫详情</td></tr>
+            <tr><td><code>GET /v1/danmu/api/v2/comment/{id}</code></td><td>danmu_api 上游</td><td>获取弹幕</td></tr>
+            <tr><td><code>POST /v1/danmu/api/v2/match</code></td><td>danmu_api 上游</td><td>自动匹配（POST）</td></tr>
             <tr><td><code>GET /v1/img/{size}/{file}</code></td><td><code>image.tmdb.org/t/p/{size}/{file}</code></td><td>海报与剧照加速（仅白名单尺寸）</td></tr>
             <tr><td><code>GET /health</code></td><td>—</td><td>健康检查与时钟基准（无需签名）</td></tr>
           </tbody>
@@ -326,6 +330,7 @@ append_to_response=credits%2Cimages%2Cvideos&amp;language=zh-CN
             <tr><td><span class="status-code">429</span></td><td><code>ERR_RATE_LIMITED</code></td><td>触发客户端/IP 限流或上游 TMDB 429</td><td>尊重 <code>Retry-After</code> 响应头，执行指数退避重试</td></tr>
             <tr><td><span class="status-code is-danger">502 / 504</span></td><td><code>ERR_UPSTREAM_UNAVAILABLE</code></td><td>上游 TMDB 不可达且无过期缓存可降级</td><td>展示本地磁盘缓存并提示用户稍后重试</td></tr>
             <tr><td><span class="status-code is-danger">503</span></td><td><code>ERR_IMDB_UNAVAILABLE</code></td><td>IMDb 评分数据集尚未就绪或功能关闭</td><td>按 <code>Retry-After</code> 指数退避重试；其余接口不受影响</td></tr>
+            <tr><td><span class="status-code is-danger">503</span></td><td><code>ERR_DANMU_UNAVAILABLE</code></td><td>未配置 danmu_api 上游（功能关闭）</td><td>按 <code>Retry-After</code> 退避；其余接口不受影响</td></tr>
           </tbody>
         </table>
       </div>

@@ -20,7 +20,7 @@
 
 ### 2.1 必备 HTTP 请求头
 
-所有 `/v1/tmdb/*`、`/v1/img/*` 与 `/v1/imdb/*` 请求必须携带以下 5 个头：
+所有 `/v1/tmdb/*`、`/v1/img/*`、`/v1/imdb/*` 与 `/v1/danmu/*` 请求必须携带以下 5 个头：
 
 | Header | 格式与约束 | 示例 |
 | --- | --- | --- |
@@ -138,6 +138,7 @@ nonisolated enum RelayRequestSigner {
 | `429` | `ERR_RATE_LIMITED` | 触发客户端/IP 限流或上游 TMDB 429 | 尊重 `Retry-After` 响应头，执行指数退避重试 |
 | `502` / `504` | `ERR_UPSTREAM_UNAVAILABLE` | 上游 TMDB 不可达且无过期缓存可降级 | 展示本地磁盘缓存并提示用户稍后重试 |
 | `503` | `ERR_IMDB_UNAVAILABLE` | IMDb 评分数据集尚未就绪或功能关闭 | 按 `Retry-After` 指数退避重试；其余接口不受影响 |
+| `503` | `ERR_DANMU_UNAVAILABLE` | 未配置 danmu_api 上游（功能关闭） | 按 `Retry-After` 退避；其余接口不受影响 |
 
 ---
 
@@ -187,3 +188,24 @@ nonisolated enum RelayRequestSigner {
 - 批量参数 `ids` 为空、包含非法 ID 或超过 100 个唯一 ID 时返回 `400 ERR_BAD_REQUEST`。
 - 数据集尚未就绪或功能关闭时返回 `503 ERR_IMDB_UNAVAILABLE`，请按 `Retry-After` 退避。
 - 数据来源：IMDb 官方数据集（`https://www.imdb.com/interfaces/`），仅限非商业使用。
+
+## 7. danmu_api 中继
+
+所有 `/v1/danmu/*` 请求使用与 `/v1/tmdb/*` 相同的签名协议（时间窗 + HMAC-SHA256 + 一次性 Nonce）与限流。`danmu_api` 的 `TOKEN` 由中继在服务端按上游注入，客户端无需携带。
+
+| 方法与路由 | 说明 |
+| --- | --- |
+| `GET /v1/danmu/api/v2/search/anime?keyword=...` | 关键词搜索动漫 |
+| `GET /v1/danmu/api/v2/search/episodes?keyword=...`（或 `anime=...`） | 搜索剧集 |
+| `GET /v1/danmu/api/v2/bangumi/{animeId}` | 动漫详情 |
+| `GET /v1/danmu/api/v2/comment/{commentId}?format=json&duration=true` | 获取弹幕 |
+| `GET /v1/danmu/api/v2/comment?url=...&format=json` | 通过视频 URL 获取弹幕 |
+| `GET /v1/danmu/api/v2/fongmi/danmaku?name=...&episode=...` | FengMi 弹幕接口 |
+| `POST /v1/danmu/api/v2/match` | 自动匹配（JSON 请求体） |
+| `POST /v1/danmu/api/v2/segmentcomment?format=json` | 分片弹幕（JSON 请求体） |
+| `POST /v1/danmu/api/v2/fongmi/danmaku` | FengMi 弹幕接口 POST 形式 |
+
+- 路径剥离 `/v1/danmu` 前缀后原样透传到上游 `danmu_api`；未在白名单内的路径返回 `403 ERR_PATH_NOT_ALLOWED`。
+- 签名规范串的 `HTTP_METHOD` 使用实际方法（`GET` 或 `POST`）；POST 请求体不参与签名，请求体上限 1 MiB。
+- GET 响应经中继缓存（搜索 15 分钟、详情 12 小时、弹幕 6 小时），POST 不缓存（`X-Kinelum-Cache: BYPASS`）。
+- 多上游按配置顺序主备切换；全部失败返回 `502`/`504 ERR_UPSTREAM_UNAVAILABLE`，上游限流返回 `429 ERR_RATE_LIMITED`。

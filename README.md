@@ -67,6 +67,9 @@ make run
 | `IMDB_RATINGS_URL` | `https://datasets.imdbws.com/title.ratings.tsv.gz` | IMDb 评分数据集下载地址 |
 | `IMDB_RATINGS_FILE` | 空 | 设置后从本地文件加载（不联网），按刷新周期检查 mtime |
 | `IMDB_RATINGS_REFRESH_HOURS` | `24` | 数据集刷新间隔（小时，正整数） |
+| `DANMU_API_UPSTREAMS` | 空 | danmu_api 上游列表（逗号分隔，`baseURL` 或 `baseURL\|token`，按顺序主备切换）；留空关闭 |
+| `DANMU_API_TOKEN` | 空 | 上游条目未携带 token 时的默认 danmu_api token |
+| `DANMU_API_TIMEOUT_SECONDS` | `30` | 单次 danmu_api 上游请求超时（秒） |
 
 ## systemd 部署
 
@@ -115,6 +118,7 @@ location / {
 
 - JSON：`/v1/tmdb/configuration`、`/v1/tmdb/genre/{movie|tv}/list`、`/v1/tmdb/trending/{all|movie|tv}/{day|week}`、`/v1/tmdb/movie/{popular|top_rated|now_playing|upcoming}`、`/v1/tmdb/tv/{popular|top_rated|on_the_air|airing_today}`、`/v1/tmdb/discover/{movie|tv}`、`/v1/tmdb/movie/{id}`、`/v1/tmdb/tv/{id}`、`/v1/tmdb/tv/{id}/season/{n}`、`/v1/tmdb/collection/{id}`、`/v1/tmdb/person/{id}`、`/v1/tmdb/person/{id}/combined_credits`、`/v1/tmdb/search/{multi|movie|tv|person|collection}`、`/v1/tmdb/find/{external_id}`
 - IMDb 评分：`/v1/imdb/ratings/{tconst}`（单条）、`/v1/imdb/ratings?ids=tt...,tt...`（批量，最多 100 个唯一 ID）
+- danmu_api 中继：`/v1/danmu/api/v2/*`（GET：`search/anime`、`search/episodes`、`bangumi/{id}`、`comment/{id}`、`comment?url=`、`fongmi/danmaku`；POST：`match`、`segmentcomment`、`fongmi/danmaku`），路径原样透传到上游，多上游主备切换
 - 图片：`/v1/img/{w185|w342|w500|w780|w1280}/{file}`
 - 健康检查：`/health`（无需签名）
 - 门户页：`/`
@@ -142,6 +146,7 @@ internal/cache/       JSON 内存 LRU + 磁盘持久化
 internal/imagecache/  图片磁盘缓存与 LRU 淘汰
 internal/upstream/    TMDB API / 图片客户端
 internal/imdb/        IMDb 评分数据集下载、解析、内存索引与刷新
+internal/danmu/       danmu_api 多上游客户端、主备切换与 token 注入
 internal/relay/       缓存编排、SWR、singleflight、降级
 internal/httpapi/     HTTP 管线、错误 JSON、诊断头
 web/                  内嵌门户页（index.html / style.css / app.js）

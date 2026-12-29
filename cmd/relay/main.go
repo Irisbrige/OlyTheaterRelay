@@ -18,6 +18,7 @@ import (
 	"kinelumrelay/internal/auth"
 	"kinelumrelay/internal/cache"
 	"kinelumrelay/internal/config"
+	"kinelumrelay/internal/danmu"
 	"kinelumrelay/internal/httpapi"
 	"kinelumrelay/internal/imagecache"
 	"kinelumrelay/internal/imdb"
@@ -81,6 +82,27 @@ func run() error {
 		UpstreamTimeout: upstreamTimeout,
 	})
 
+	var danmuClient *danmu.Client
+	var danmuRelay *relay.Service
+	if len(cfg.DanmuAPIUpstreams) > 0 {
+		ups := make([]danmu.Upstream, 0, len(cfg.DanmuAPIUpstreams))
+		for _, u := range cfg.DanmuAPIUpstreams {
+			ups = append(ups, danmu.Upstream{BaseURL: u.BaseURL, Token: u.Token})
+		}
+		danmuTimeout := time.Duration(cfg.DanmuAPITimeoutSeconds) * time.Second
+		danmuClient = danmu.New(danmu.Config{
+			Upstreams: ups,
+			Timeout:   danmuTimeout,
+			Logger:    logger,
+		})
+		danmuRelay = relay.New(relay.Config{
+			Cache:           store,
+			Upstream:        danmuClient,
+			PersistEnabled:  cfg.KVCacheEnabled,
+			UpstreamTimeout: danmuTimeout,
+		})
+	}
+
 	var imdbMgr *imdb.Manager
 	if cfg.IMDBRatingsEnabled {
 		imdbMgr = imdb.New(imdb.Config{
@@ -115,6 +137,8 @@ func run() error {
 		ImageCache:   imgCache,
 		Upstream:     up,
 		IMDB:         imdbMgr,
+		Danmu:        danmuClient,
+		DanmuRelay:   danmuRelay,
 		Logger:       logger,
 	})
 
@@ -147,6 +171,7 @@ func run() error {
 			"data_dir", cfg.DataDir,
 			"disk_cache_enabled", cfg.KVCacheEnabled,
 			"imdb_ratings_enabled", cfg.IMDBRatingsEnabled,
+			"danmu_api_upstreams", len(cfg.DanmuAPIUpstreams),
 			"key_id_current", cfg.SigningKeyIDCurrent,
 			"key_id_previous", cfg.SigningKeyIDPrevious,
 		)
