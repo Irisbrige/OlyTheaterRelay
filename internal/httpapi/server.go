@@ -18,6 +18,7 @@ import (
 
 	"kinelumrelay/internal/auth"
 	"kinelumrelay/internal/canonical"
+	"kinelumrelay/internal/danmu"
 	"kinelumrelay/internal/imagecache"
 	"kinelumrelay/internal/imdb"
 	"kinelumrelay/internal/ratelimit"
@@ -36,6 +37,7 @@ const (
 	CodeNotFound            = "ERR_NOT_FOUND"
 	CodeUpstreamUnavailable = "ERR_UPSTREAM_UNAVAILABLE"
 	CodeIMDBUnavailable     = "ERR_IMDB_UNAVAILABLE"
+	CodeDanmuUnavailable    = "ERR_DANMU_UNAVAILABLE"
 )
 
 var (
@@ -58,6 +60,8 @@ type Config struct {
 	ImageCache   *imagecache.Cache
 	Upstream     *upstream.Client
 	IMDB         *imdb.Manager
+	Danmu        *danmu.Client
+	DanmuRelay   *relay.Service
 	Logger       *slog.Logger
 	WebFS        fs.FS
 }
@@ -145,7 +149,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/health":
 		if r.Method != http.MethodGet {
-			s.methodNotAllowed(w)
+			s.methodNotAllowed(w, false)
 			return
 		}
 		w.Header().Set("X-Kinelum-Cache", relay.CacheBypass)
@@ -167,12 +171,21 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 			"titles":    titles,
 			"updatedAt": updatedAt,
 		}
+		danmuEnabled := s.cfg.Danmu != nil
+		danmuUpstreams := 0
+		if danmuEnabled {
+			danmuUpstreams = s.cfg.Danmu.UpstreamCount()
+		}
+		body["danmu"] = map[string]any{
+			"enabled":   danmuEnabled,
+			"upstreams": danmuUpstreams,
+		}
 		_ = json.NewEncoder(w).Encode(body)
 		return
 
 	case path == "/":
 		if r.Method != http.MethodGet {
-			s.methodNotAllowed(w)
+			s.methodNotAllowed(w, false)
 			return
 		}
 		s.serveIndex(w)
@@ -180,7 +193,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 
 	case strings.HasPrefix(path, "/assets/"):
 		if r.Method != http.MethodGet {
-			s.methodNotAllowed(w)
+			s.methodNotAllowed(w, false)
 			return
 		}
 		s.serveAsset(w, strings.TrimPrefix(path, "/assets/"))
@@ -188,8 +201,9 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// API paths: method, length, whitelist, rate limit, auth.
-	if r.Method != http.MethodGet {
-		s.methodNotAllowed(w)
+	isDanmuPath := strings.HasPrefix(path, "/v1/danmu/")
+	if r.Method != http.MethodGet && !(isDanmuPath && r.Method == http.MethodPost) {
+		s.methodNotAllowed(w, isDanmuPath)
 		return
 	}
 	if len(r.RequestURI) > s.cfg.MaxURLLength {
@@ -200,16 +214,18 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	isImage := strings.HasPrefix(path, "/v1/img/")
 	isTMDB := strings.HasPrefix(path, "/v1/tmdb/")
 	isIMDB := strings.HasPrefix(path, "/v1/imdb/")
-	if !isImage && !isTMDB && !isIMDB {
+	isDanmu := strings.HasPrefix(path, "/v1/danmu/")
+	if !isImage && !isTMDB && !isIMDB && !isDanmu {
 		s.writeError(w, http.StatusForbidden, CodePathNotAllowed, "Path is not in the whitelist", 0)
 		return
 	}
 
 	var (
-		route     canonical.Route
-		imdbRoute canonical.IMDBRoute
-		imgSize   string
-		imgFile   string
+		route      canonical.Route
+		imdbRoute  canonical.IMDBRoute
+		danmuRoute canonical.DanmuRoute
+		imgSize    string
+		imgFile    string
 	)
 	if isImage {
 		size, file, ok := parseImagePath(path)
@@ -225,9 +241,16 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, http.StatusForbidden, CodePathNotAllowed, "Path is not in the whitelist", 0)
 			return
 		}
-	} else {
+	} else if isIMDB {
 		var ok bool
 		imdbRoute, ok = canonical.ResolveIMDB(path)
+		if !ok {
+			s.writeError(w, http.StatusForbidden, CodePathNotAllowed, "Path is not in the whitelist", 0)
+			return
+		}
+	} else {
+		var ok bool
+		danmuRoute, ok = canonical.ResolveDanmu(path, r.Method)
 		if !ok {
 			s.writeError(w, http.StatusForbidden, CodePathNotAllowed, "Path is not in the whitelist", 0)
 			return
@@ -251,6 +274,10 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	}
 	if isIMDB {
 		s.serveIMDB(w, r, imdbRoute)
+		return
+	}
+	if isDanmu {
+		s.serveDanmu(w, r, danmuRoute)
 		return
 	}
 	s.serveTMDB(w, r, route)
@@ -353,6 +380,72 @@ func (s *Server) writeIMDBJSON(w http.ResponseWriter, body []byte) {
 	w.Header().Set("X-Kinelum-Cache", relay.CacheHitMem)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
+}
+
+const maxDanmuBody = 1 << 20
+
+func (s *Server) serveDanmu(w http.ResponseWriter, r *http.Request, route canonical.DanmuRoute) {
+	if s.cfg.Danmu == nil || s.cfg.DanmuRelay == nil {
+		s.writeError(w, http.StatusServiceUnavailable, CodeDanmuUnavailable, "danmu_api relay is not configured", 60)
+		return
+	}
+	dc, err := canonical.CanonicalizeDanmu(route, r.URL.Path, r.URL.RawQuery)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, CodeBadRequest, err.Error(), 0)
+		return
+	}
+	if route.Post {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxDanmuBody))
+		if err != nil {
+			s.writeError(w, http.StatusBadRequest, CodeBadRequest, "Request body is too large or unreadable", 0)
+			return
+		}
+		res := s.cfg.Danmu.Fetch(r.Context(), http.MethodPost, dc.UpstreamPath, dc.Query, body, r.Header.Get("Content-Type"))
+		s.writeDanmuResult(w, res)
+		return
+	}
+	res, serr := s.cfg.DanmuRelay.GetJSON(canonical.CanonicalRequest{
+		UpstreamPath: dc.UpstreamPath,
+		Query:        dc.Query,
+		CacheKey:     dc.CacheKey,
+		Policy:       dc.Policy,
+	})
+	if serr != nil {
+		s.writeError(w, serr.Status, serr.Code, serr.Message, serr.RetryAfter)
+		return
+	}
+	w.Header().Set("X-Kinelum-Cache", res.CacheStatus)
+	if res.Entry.Status == http.StatusNotFound {
+		s.writeError(w, http.StatusNotFound, CodeNotFound, "Resource not found on upstream", 0)
+		return
+	}
+	ct := res.Entry.ContentType
+	if ct == "" {
+		ct = "application/json; charset=utf-8"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(res.Entry.Body)
+}
+
+func (s *Server) writeDanmuResult(w http.ResponseWriter, res danmu.Result) {
+	switch res.Kind {
+	case danmu.KindOK:
+		w.Header().Set("X-Kinelum-Cache", relay.CacheBypass)
+		w.Header().Set("Content-Type", res.Response.ContentType)
+		w.WriteHeader(res.Response.Status)
+		_, _ = w.Write(res.Response.Body)
+	case danmu.KindNotFound:
+		s.writeError(w, http.StatusNotFound, CodeNotFound, "Resource not found on upstream", 0)
+	case danmu.KindRateLimited:
+		s.writeError(w, http.StatusTooManyRequests, CodeRateLimited, "Upstream danmu_api rate limited", res.Response.RetryAfter)
+	default:
+		if res.TimedOut {
+			s.writeError(w, http.StatusGatewayTimeout, CodeUpstreamUnavailable, "Upstream danmu_api timed out", 0)
+		} else {
+			s.writeError(w, http.StatusBadGateway, CodeUpstreamUnavailable, "Upstream danmu_api unavailable", 0)
+		}
+	}
 }
 
 func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, size, file string) {
@@ -468,9 +561,13 @@ func (s *Server) serveAsset(w http.ResponseWriter, name string) {
 	_, _ = w.Write(data)
 }
 
-func (s *Server) methodNotAllowed(w http.ResponseWriter) {
-	w.Header().Set("Allow", "GET")
-	s.writeError(w, http.StatusMethodNotAllowed, CodeMethodNotAllowed, "Only GET is allowed", 0)
+func (s *Server) methodNotAllowed(w http.ResponseWriter, allowPost bool) {
+	allow := "GET"
+	if allowPost {
+		allow = "GET, POST"
+	}
+	w.Header().Set("Allow", allow)
+	s.writeError(w, http.StatusMethodNotAllowed, CodeMethodNotAllowed, "Method not allowed", 0)
 }
 
 func (s *Server) writeError(w http.ResponseWriter, status int, code, message string, retryAfter int) {
